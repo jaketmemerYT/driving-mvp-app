@@ -5,25 +5,24 @@ This describes the current development setup and a path to a hosted, horizontall
 ## Device, Expo, and API
 
 ```mermaid
-flowchart LR
-  subgraph Device["Driver's vehicle"]
-    Phone["Phone / device<br/>GPS + app permissions"]
-    ExpoGo["Expo Go or installed app"]
-    Phone --> ExpoGo
-  end
+flowchart TD
+  Driver["Driver in vehicle"]
+  Phone["Phone or device<br/>GPS and app permissions"]
+  ExpoGo["Expo Go or installed app<br/>Driving MVP"]
+  ExpoDev["Expo dev server<br/>Metro bundle"]
+  ExpoTunnel["Expo tunnel"]
+  ApiTunnel["API ngrok tunnel"]
+  Api["Express API<br/>driving-mvp-api"]
+  Sqlite[("SQLite<br/>profiles, groups, trails<br/>runs, leaderboards")]
+  Uploads[("API host uploads<br/>vehicle image files")]
 
-  ExpoDev["Expo development server<br/>Metro bundle"]
-  ExpoTunnel["Expo tunnel<br/>delivers app bundle"]
-  ExpoDev -->|"development bundle"| ExpoTunnel
-  ExpoTunnel --> ExpoGo
-  ExpoGo --> App["Driving MVP app<br/>trails · groups · tracker · profile"]
-
-  App -->|"EXPO_PUBLIC_API_BASE<br/>HTTPS API requests"| ApiTunnel["API ngrok tunnel"]
-  ApiTunnel --> Api["Express API<br/>driving-mvp-api on host"]
-  Api --> Sqlite[("SQLite<br/>profiles · groups · trails · runs<br/>leaderboards · photo paths")]
-  Api --> Uploads[("API host uploads/<br/>vehicle image bytes")]
-  Api -->|"JSON responses + /uploads URLs"| App
-  App -->|"route thumbnails + leaderboard"| Driver["Dashboard / driver"]
+  Driver --> Phone --> ExpoGo
+  ExpoDev -->|"App bundle"| ExpoTunnel --> ExpoGo
+  ExpoGo -->|"HTTPS API requests"| ApiTunnel
+  ApiTunnel --> Api
+  Api --> Sqlite
+  Api --> Uploads
+  Api -->|"JSON and image URLs"| ExpoGo
 ```
 
 The Expo development tunnel and the API ngrok tunnel are different network paths. Expo's tunnel serves the JavaScript bundle to the device; `EXPO_PUBLIC_API_BASE` points app API calls at the API's HTTPS tunnel. In the combined Windows workflow, `run_all.bat` writes the current API tunnel URL to the app's ignored `.env.local`.
@@ -31,49 +30,58 @@ The Expo development tunnel and the API ngrok tunnel are different network paths
 ## Selecting and Recording a Group Trail
 
 ```mermaid
-sequenceDiagram
-  actor Driver
-  participant App as Expo app on phone
-  participant Tunnel as API ngrok HTTPS tunnel
-  participant API as Express API
-  participant DB as SQLite
-  participant Media as uploads/ on API host
-
-  Driver->>App: Sign in and select a profile
-  App->>Tunnel: Load groups, trails, vehicles, preferences
-  Tunnel->>API: Forward HTTPS requests
-  API->>DB: Read user/group/trail/vehicle records
-  DB-->>API: Records and photoPath values
-  API-->>App: JSON + vehicle photo URLs
-  App->>Media: GET /uploads/vehicles/... (when a photo exists)
-  Driver->>App: Choose group, trail, and vehicle; start run
-  App->>App: Capture GPS route points and calculate run metrics
-  App->>Tunnel: POST /api/routes (authenticated)
-  Tunnel->>API: Forward route submission
-  API->>DB: Store run, group, vehicle, and user references
-  Driver->>App: Open trail leaderboard / run list
-  App->>Tunnel: GET /api/leaderboard/:trailId and /api/routes
-  API->>DB: Query runs and rank by duration
-  DB-->>API: Leaderboard and route points
-  API-->>App: Run data for list cards, maps, and thumbnails
+flowchart TD
+  Driver["Driver signs in"] --> App["Expo app requests<br/>groups, trails, vehicles"]
+  App --> Tunnel["API ngrok tunnel"]
+  Tunnel --> API["Express API"]
+  API --> DB[("SQLite<br/>profiles and app data")]
+  DB --> API
+  API --> App
+  App --> Photo["App requests vehicle photo<br/>when one is available"]
+  Photo --> Uploads[("API host uploads<br/>image files")]
 ```
 
 Vehicle-photo uploads use authenticated `POST /api/vehicles/:id/photo` (multipart) or `POST /api/vehicles/:id/photo-base64`. SQLite stores each vehicle's relative `photoPath`; image bytes live in the API host's `uploads/vehicles/` directory. Back up the SQLite database and upload directory together. Neither local databases nor uploaded images should be committed to Git.
 
+### Record a Group Trail Run
+
+```mermaid
+flowchart TD
+  Driver["Driver chooses a group,<br/>trail and vehicle"]
+  Driver --> Track["App records GPS points<br/>and calculates run metrics"]
+  Track --> Submit["App submits authenticated route"]
+  Submit --> Tunnel["API ngrok tunnel"]
+  Tunnel --> API["Express API"]
+  API --> DB[("SQLite stores route,<br/>group and user links")]
+```
+
+### View Leaderboards and Route Thumbnails
+
+```mermaid
+flowchart TD
+  Driver["Driver opens run list<br/>or trail leaderboard"]
+  Driver --> Request["App requests routes<br/>and leaderboard"]
+  Request --> Tunnel["API ngrok tunnel"]
+  Tunnel --> API["Express API"]
+  API --> DB[("SQLite ranks runs<br/>by duration")]
+  DB --> API
+  API --> App["App displays run results,<br/>maps and thumbnails"]
+```
+
 ## Cloud-Hosted Scaling Target
 
 ```mermaid
-flowchart LR
-  Client["Phone app<br/>EAS build / app store"] -->|"HTTPS"| Edge["API domain + TLS<br/>load balancer / gateway"]
-  Web["Optional web app"] -->|"HTTPS"| CDN["Static hosting + CDN"]
+flowchart TD
+  Client["Phone app<br/>EAS build or app store"] -->|"HTTPS"| Edge["API domain and TLS<br/>gateway or load balancer"]
+  Web["Optional web app"] --> CDN["Static hosting and CDN"]
   CDN --> Client
-  Edge --> API["Stateless API service<br/>containers / app service"]
-  API --> DB[("Managed relational DB<br/>PostgreSQL / Azure SQL / RDS")]
-  API --> Blob[("Object storage<br/>Azure Blob / S3")]
-  API --> Queue["Optional queue / workers<br/>notifications, media tasks"]
+  Edge --> API["Stateless API service<br/>containers or app service"]
+  API --> DB[("Managed database<br/>PostgreSQL, Azure SQL or RDS")]
+  API --> Blob[("Object storage<br/>Azure Blob or S3")]
+  API --> Queue["Optional queue and workers<br/>notifications or media jobs"]
   Queue --> DB
   Queue --> Blob
-  API --> Observability["Logs · metrics · alerts"]
+  API --> Monitoring["Logs, metrics and alerts"]
 ```
 
 Expo Go and the ngrok tunnels are development conveniences, not production hosting requirements. Build and distribute the mobile app with EAS or platform stores; an optional web client can be hosted on a static web platform/CDN. To scale the API beyond one host, move SQLite to a managed database and local uploads to object storage, then keep API instances stateless behind a stable HTTPS domain. Persist database and media backups independently, and configure allowed origins, secrets, and monitoring for the deployment.
