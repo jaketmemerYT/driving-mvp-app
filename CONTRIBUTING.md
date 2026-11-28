@@ -64,16 +64,20 @@ Ensure you have the following installed and configured:
 
 3. **Configure the App** *(only for the mobile app repo)*
 
-   * Open `App.js` and set your API base URL:
+   * Create `.env.local` in the app root with the API URL reachable from your device:
 
      ```js
-     const API_BASE = 'http://<YOUR_WIFI_IP>:3000';
+     EXPO_PUBLIC_API_BASE=http://<YOUR_WIFI_IP>:3000
+     # Optional MapTiler tiles:
+     EXPO_PUBLIC_MAPTILER_KEY=your_maptiler_key
      ```
 
 4. **Run the API** *(only for the API repo)*
 
    ```bash
-   npm install         # if not done already
+   copy .env.example .env
+   # Set JWT_SECRET in .env to a unique, long random value before starting.
+   npm install
    node server.js
    ```
 
@@ -90,6 +94,8 @@ Ensure you have the following installed and configured:
    ```
 
    * Scan the displayed QR code in Expo Go on a device connected to the same Wi‑Fi network.
+
+   For the combined Windows development workflow, run `run_all.bat` from the API repository. It starts the API and its ngrok tunnel, writes the current API URL to the app's ignored `.env.local`, and starts Expo in tunnel mode. Expo's bundle tunnel and the API ngrok tunnel are separate connections.
 
 ---
 

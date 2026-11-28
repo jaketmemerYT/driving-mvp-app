@@ -274,9 +274,14 @@ export default function Tracker({ route, navigation }) {
   }
 
   if (vehicles.length === 0) {
+    const handleAddVehicle = () => {
+      const parent = navigation.getParent();
+      parent?.navigate('ProfileTab', { screen: 'AddVehicle' });
+    };
     return (
       <View style={styles.center}>
-        <Button title="Add a Vehicle" onPress={() => navigation.navigate('AddVehicle')} />
+        <Text style={{ marginBottom: 16, color: '#666' }}>No vehicles on file. Add one to start.</Text>
+        <Button title="Add a Vehicle" onPress={handleAddVehicle} />
       </View>
     );
   }

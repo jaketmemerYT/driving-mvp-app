@@ -4,6 +4,7 @@ import {
   View,
   Text,
   ActivityIndicator,
+  Platform,
   StyleSheet,
   FlatList,
   TouchableOpacity,
@@ -19,7 +20,142 @@ import { API_BASE } from './config';
 import { UserContext } from './UserContext';
 import ActiveUserPill from './ActiveUserPill';
 
-const VehicleRow = memo(function VehicleRow({ item, onAddPhoto, onDelete }) {
+const androidFallbackBase = 'http://10.0.2.2:3000';
+const uploadLogPrefix = '[VehicleUpload]';
+
+function nextUploadAttemptId() {
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+}
+
+function logUpload(attemptId, event, details) {
+  console.info(`${uploadLogPrefix} ${event}`, {
+    attemptId,
+    ...(details || {}),
+  });
+}
+
+function isConnectivityUploadError(err) {
+  if (!err) return false;
+  if (!err.response) return true;
+  const msg = String(err.message || '').toLowerCase();
+  return msg.includes('network error') || msg.includes('network request failed') || err.code === 'ECONNABORTED';
+}
+
+function shouldUseAndroidLocalFallback(baseUrl) {
+  if (Platform.OS !== 'android') return false;
+  const base = String(baseUrl || '').toLowerCase();
+  // Only use emulator fallback for local-host style targets.
+  return base.includes('localhost') || base.includes('127.0.0.1');
+}
+
+async function uploadVehiclePhotoWithFallback(vehicleId, photoAsset, authToken, attemptId) {
+  const bases = [API_BASE];
+  if (shouldUseAndroidLocalFallback(API_BASE) && API_BASE !== androidFallbackBase) {
+    bases.push(androidFallbackBase);
+  }
+
+  let lastError = null;
+
+  for (const base of bases) {
+    try {
+      const form = new FormData();
+      const filePart = {
+        uri: photoAsset.uri,
+        name: photoAsset.name || `vehicle_${vehicleId}.jpg`,
+        type: photoAsset.type || 'image/jpeg',
+      };
+      // Backward compatibility: older API used field name "file"; current API uses "photo".
+      form.append('photo', filePart);
+      form.append('file', filePart);
+
+      const res = await fetch(`${base}/api/vehicles/${vehicleId}/photo`, {
+        method: 'POST',
+        headers: {
+          Accept: 'application/json',
+          ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
+        },
+        body: form,
+      });
+
+      const raw = await res.text();
+      let data = null;
+      try {
+        data = raw ? JSON.parse(raw) : null;
+      } catch {
+        data = null;
+      }
+      if (!res.ok) {
+        const err = new Error(data?.error || `Upload failed (${res.status})`);
+        err.response = { data, status: res.status };
+        throw err;
+      }
+
+      logUpload(attemptId, 'multipart-success', { base, vehicleId });
+      return data;
+    } catch (err) {
+      logUpload(attemptId, 'multipart-error', {
+        base,
+        vehicleId,
+        message: err?.message || 'unknown',
+        status: err?.response?.status || null,
+      });
+      if (!isConnectivityUploadError(err)) {
+        throw err;
+      }
+      if (base !== API_BASE) {
+        console.warn('[VehicleList] upload fallback failed:', err?.message || err);
+      }
+      if (base === API_BASE && bases.length > 1) {
+        console.warn('[VehicleList] upload retry via android fallback host', androidFallbackBase);
+      }
+      lastError = err;
+    }
+  }
+
+  throw lastError || new Error('Upload failed');
+}
+
+async function uploadVehiclePhotoBase64WithFallback(vehicleId, base64Data, authToken, attemptId) {
+  const bases = [API_BASE];
+  if (shouldUseAndroidLocalFallback(API_BASE) && API_BASE !== androidFallbackBase) {
+    bases.push(androidFallbackBase);
+  }
+
+  let lastError = null;
+  for (const base of bases) {
+    try {
+      const res = await axios.post(
+        `${base}/api/vehicles/${vehicleId}/photo-base64`,
+        { photoBase64: base64Data, mimeType: 'image/jpeg' },
+        {
+          headers: {
+            ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
+          },
+          timeout: 20000,
+        }
+      );
+      logUpload(attemptId, 'base64-success', { base, vehicleId });
+      return res.data;
+    } catch (err) {
+      logUpload(attemptId, 'base64-error', {
+        base,
+        vehicleId,
+        message: err?.message || 'unknown',
+        status: err?.response?.status || null,
+      });
+      if (!isConnectivityUploadError(err)) {
+        throw err;
+      }
+      if (base === API_BASE && bases.length > 1) {
+        console.warn('[VehicleList] base64 upload retry via android fallback host', androidFallbackBase);
+      }
+      lastError = err;
+    }
+  }
+  throw lastError || new Error('Base64 upload failed');
+}
+
+const VehicleRow = memo(function VehicleRow({ item, onAddPhoto, onDelete, brokenImage }) {
   return (
     <View style={styles.card}>
       <View style={{ flexDirection: 'row', alignItems: 'center' }}>
@@ -32,7 +168,7 @@ const VehicleRow = memo(function VehicleRow({ item, onAddPhoto, onDelete }) {
 
         <View style={{ flexDirection: 'row', gap: 8 }}>
           <TouchableOpacity style={styles.linkBtn} onPress={() => onAddPhoto(item)}>
-            <Text style={styles.linkBtnTxt}>{item.photoUrl ? 'Change Photo' : 'Add Photo'}</Text>
+            <Text style={styles.linkBtnTxt}>{item.photoUrl ? (brokenImage ? 'Re-upload Photo' : 'Change Photo') : 'Add Photo'}</Text>
           </TouchableOpacity>
 
           <TouchableOpacity style={[styles.linkBtn, styles.dangerBtn]} onPress={() => onDelete(item)}>
@@ -41,11 +177,11 @@ const VehicleRow = memo(function VehicleRow({ item, onAddPhoto, onDelete }) {
         </View>
       </View>
 
-      {item.photoUrl ? (
-        <Image source={{ uri: item.photoUrl }} style={styles.photo} resizeMode="cover" />
+      {item.photoUrl && !brokenImage ? (
+        <Image source={{ uri: item.photoUrl }} style={styles.photo} resizeMode="cover" onError={() => onAddPhoto(item, { markBrokenOnly: true })} />
       ) : (
         <View style={[styles.photo, styles.photoPlaceholder]}>
-          <Text style={styles.placeholderTxt}>No photo yet</Text>
+          <Text style={styles.placeholderTxt}>{brokenImage ? 'Original image missing. Re-upload required.' : 'No photo yet'}</Text>
         </View>
       )}
 
@@ -57,9 +193,10 @@ const VehicleRow = memo(function VehicleRow({ item, onAddPhoto, onDelete }) {
 });
 
 export default function VehicleList({ navigation }) {
-  const { user } = useContext(UserContext);
+  const { user, authToken } = useContext(UserContext);
   const [vehicles, setVehicles] = useState(null);
   const [refreshing, setRefreshing] = useState(false);
+  const [brokenImageByVehicle, setBrokenImageByVehicle] = useState({});
 
   // Header: add "New" button
   useLayoutEffect(() => {
@@ -92,6 +229,11 @@ export default function VehicleList({ navigation }) {
     (async () => { await fetchVehicles(); })();
     return () => { active = false; };
   }, [fetchVehicles]);
+
+  useEffect(() => {
+    const unsubscribe = navigation.addListener('focus', fetchVehicles);
+    return unsubscribe;
+  }, [navigation, fetchVehicles]);
 
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
@@ -135,8 +277,12 @@ export default function VehicleList({ navigation }) {
   };
 
   const addOrChangePhoto = useCallback(
-    async (vehicle) => {
+    async (vehicle, opts = {}) => {
       if (!vehicle?.id) return;
+      if (opts.markBrokenOnly) {
+        setBrokenImageByVehicle(prev => ({ ...prev, [vehicle.id]: true }));
+        return;
+      }
 
       Alert.alert(
         'Vehicle Photo',
@@ -150,6 +296,21 @@ export default function VehicleList({ navigation }) {
       );
 
       async function handlePick(kind) {
+        const attemptId = nextUploadAttemptId();
+        logUpload(attemptId, 'start', {
+          kind,
+          vehicleId: vehicle.id,
+          platform: Platform.OS,
+          apiBase: API_BASE,
+          androidFallbackEnabled: shouldUseAndroidLocalFallback(API_BASE),
+        });
+
+        if (!authToken) {
+          logUpload(attemptId, 'blocked-no-auth-token', { vehicleId: vehicle.id });
+          Alert.alert('Sign in required', 'Please sign in to upload a vehicle photo.');
+          return;
+        }
+
         const picked = await pickFrom(kind);
         if (!picked?.uri) return;
 
@@ -158,33 +319,63 @@ export default function VehicleList({ navigation }) {
           const manip = await ImageManipulator.manipulateAsync(
             picked.uri,
             [{ resize: { width: 640 } }],
-            { compress: 0.6, format: ImageManipulator.SaveFormat.JPEG }
+            { compress: 0.6, format: ImageManipulator.SaveFormat.JPEG, base64: true }
           );
 
-          const fd = new FormData();
-          fd.append('file', {
-            uri: manip.uri,
-            name: `vehicle_${vehicle.id}.jpg`,
-            type: 'image/jpeg',
-          });
-
-          const resp = await axios.post(`${API_BASE}/api/vehicles/${vehicle.id}/photo`, fd, {
-            headers: { 'Content-Type': 'multipart/form-data' },
-          });
-
-          const updated = resp.data;
+          let updated;
+          try {
+            updated = await uploadVehiclePhotoWithFallback(
+              vehicle.id,
+              {
+                uri: manip.uri,
+                name: `vehicle_${vehicle.id}.jpg`,
+                type: 'image/jpeg',
+              },
+              authToken,
+              attemptId
+            );
+          } catch (multipartErr) {
+            console.warn('[VehicleList] multipart upload failed, trying base64 fallback', multipartErr?.message || multipartErr);
+            logUpload(attemptId, 'multipart-fallback-to-base64', {
+              vehicleId: vehicle.id,
+              message: multipartErr?.message || 'unknown',
+              status: multipartErr?.response?.status || null,
+            });
+            if (!manip?.base64) throw multipartErr;
+            updated = await uploadVehiclePhotoBase64WithFallback(vehicle.id, manip.base64, authToken, attemptId);
+          }
           if (updated?.id) {
             setVehicles((prev) => (prev || []).map((v) => (v.id === updated.id ? { ...v, ...updated } : v)));
+            setBrokenImageByVehicle(prev => {
+              const next = { ...prev };
+              delete next[updated.id];
+              return next;
+            });
           } else {
             setVehicles((prev) => (prev || []).map((v) => (v.id === vehicle.id ? { ...v, photoUrl: manip.uri } : v)));
+            setBrokenImageByVehicle(prev => {
+              const next = { ...prev };
+              delete next[vehicle.id];
+              return next;
+            });
           }
+          logUpload(attemptId, 'completed', { vehicleId: vehicle.id });
         } catch (e) {
           console.error('upload error', e);
-          Alert.alert('Upload failed', e.response?.data?.error || e.message || 'Could not upload photo.');
+          logUpload(attemptId, 'failed', {
+            vehicleId: vehicle.id,
+            message: e?.message || 'unknown',
+            status: e?.response?.status || null,
+          });
+          const networkHint =
+            e.message === 'Network Error' || e.message === 'Network request failed'
+              ? `Unable to reach backend at ${API_BASE}. On Android emulator, local API fallback is ${androidFallbackBase}.`
+              : '';
+          Alert.alert('Upload failed', e.response?.data?.error || `${e.message || 'Could not upload photo.'} ${networkHint}`.trim());
         }
       }
     },
-    []
+    [authToken]
   );
 
   const deleteVehicle = useCallback(
@@ -251,7 +442,12 @@ export default function VehicleList({ navigation }) {
           keyExtractor={(v) => v.id}
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
           renderItem={({ item }) => (
-            <VehicleRow item={item} onAddPhoto={addOrChangePhoto} onDelete={deleteVehicle} />
+            <VehicleRow
+              item={item}
+              onAddPhoto={addOrChangePhoto}
+              onDelete={deleteVehicle}
+              brokenImage={!!brokenImageByVehicle[item.id]}
+            />
           )}
           contentContainerStyle={{ paddingBottom: 12 }}
         />

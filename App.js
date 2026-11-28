@@ -1,6 +1,6 @@
 // App.js
 import React, { useContext } from 'react';
-import { Button } from 'react-native';
+import { Button, View, ActivityIndicator, Text, StyleSheet } from 'react-native';
 import { NavigationContainer } from '@react-navigation/native';
 import {
   createBottomTabNavigator
@@ -25,7 +25,9 @@ import AddRun      from './AddRun';
 import RunDetail   from './RunDetail';
 
 import GroupList   from './GroupList';
+import GroupDetail from './GroupDetail';
 import AddGroup    from './AddGroup';
+import GroupInvitations from './GroupInvitations';
 
 import CategoryList from './CategoryList';
 import AddCategory  from './AddCategory';
@@ -37,6 +39,10 @@ import AddVehicle   from './AddVehicle';
 import Preferences  from './Preferences';
 import UserList     from './UserList';
 import AddUser      from './AddUser';
+import Login        from './Login';
+import AdminPanel   from './AdminPanel';
+import AdminSettings from './AdminSettings';
+import AdminUsers   from './AdminUsers';
 // ---------------------------------------
 
 const AuthStack = createNativeStackNavigator();
@@ -51,6 +57,11 @@ function AuthNavigator() {
         name="UserList"
         component={UserList}
         options={{ title: 'Select Profile' }}
+      />
+      <AuthStack.Screen
+        name="Login"
+        component={Login}
+        options={{ title: 'Sign In' }}
       />
       <AuthStack.Screen
         name="AddUser"
@@ -155,6 +166,16 @@ function GroupsStack() {
         component={AddGroup}
         options={{ title: 'New Group' }}
       />
+      <Stack.Screen
+        name="GroupDetail"
+        component={GroupDetail}
+        options={{ title: 'Group Details' }}
+      />
+      <Stack.Screen
+        name="GroupInvitations"
+        component={GroupInvitations}
+        options={{ title: 'Invitations' }}
+      />
     </Stack.Navigator>
   );
 }
@@ -195,6 +216,21 @@ function ProfileStack() {
         options={{ title: 'Profile' }}
       />
       <Stack.Screen
+        name="AdminPanel"
+        component={AdminPanel}
+        options={{ title: 'Admin Panel' }}
+      />
+      <Stack.Screen
+        name="AdminSettings"
+        component={AdminSettings}
+        options={{ title: 'SMS Targets' }}
+      />
+      <Stack.Screen
+        name="AdminUsers"
+        component={AdminUsers}
+        options={{ title: 'User Roles' }}
+      />
+      <Stack.Screen
         name="Contact"
         component={Contact}
         options={{ title: 'Contact Info' }}
@@ -215,9 +251,19 @@ function ProfileStack() {
         options={{ title: 'Preferences' }}
       />
       <Stack.Screen
+        name="GroupInvitations"
+        component={GroupInvitations}
+        options={{ title: 'Group Invitations' }}
+      />
+      <Stack.Screen
         name="UserList"
         component={UserList}
         options={{ title: 'Switch Profile' }}
+      />
+      <Stack.Screen
+        name="Login"
+        component={Login}
+        options={{ title: 'Sign In' }}
       />
       <Stack.Screen
         name="AddUser"
@@ -230,6 +276,9 @@ function ProfileStack() {
 
 // 7) Main tabs—including the new HomeTab
 function MainTabs() {
+  const { pendingInvitations } = useContext(UserContext);
+  const inviteCount = pendingInvitations?.length || 0;
+
   return (
     <Tab.Navigator
       initialRouteName="HomeTab"
@@ -291,7 +340,10 @@ function MainTabs() {
         options={{
           tabBarLabel: 'Profile',
           tabBarIcon: ({ color, size }) => (
-            <MaterialIcons name="person" size={size} color={color} />
+            <View style={styles.tabIconWrap}>
+              <MaterialIcons name="person" size={size} color={color} />
+              {inviteCount > 0 ? <View style={styles.tabBadgeDot} /> : null}
+            </View>
           ),
         }}
       />
@@ -299,15 +351,80 @@ function MainTabs() {
   );
 }
 
+function BackendOfflineScreen({ error, onRetry }) {
+  return (
+    <View style={styles.offlineContainer}>
+      <Text style={styles.offlineTitle}>Backend unavailable</Text>
+      <Text style={styles.offlineText}>
+        {error || 'Unable to reach the backend service. Please check your connection or try again later.'}
+      </Text>
+      <Button title="Retry" onPress={onRetry} />
+    </View>
+  );
+}
+
 // 8) Root: if no user, go into Auth; else show MainTabs
 function AppInner() {
-  const { user } = useContext(UserContext);
+  const { user, authLoading, backendStatus, backendError, retryStartup } = useContext(UserContext);
+
+  if (authLoading) {
+    return (
+      <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
+        <ActivityIndicator size="large" />
+      </View>
+    );
+  }
+
+  if (!user && backendStatus === 'offline') {
+    return <BackendOfflineScreen error={backendError} onRetry={retryStartup} />;
+  }
+
   return (
     <NavigationContainer>
-      {user == null ? <AuthNavigator /> : <MainTabs />}
+      {user ? <MainTabs /> : <AuthNavigator />}
     </NavigationContainer>
   );
 }
+
+const styles = StyleSheet.create({
+  offlineContainer: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 24,
+    backgroundColor: '#fff',
+  },
+  offlineTitle: {
+    fontSize: 22,
+    fontWeight: '700',
+    marginBottom: 12,
+    textAlign: 'center',
+  },
+  offlineText: {
+    fontSize: 16,
+    marginBottom: 24,
+    textAlign: 'center',
+    color: '#475569',
+  },
+  tabIconWrap: {
+    position: 'relative',
+    width: 24,
+    height: 24,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  tabBadgeDot: {
+    position: 'absolute',
+    top: -1,
+    right: -1,
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: '#DC2626',
+    borderWidth: 1.5,
+    borderColor: '#fff',
+  },
+});
 
 // 9) Wrap with UserProvider
 export default function App() {

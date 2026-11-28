@@ -9,6 +9,7 @@ import {
   ActivityIndicator,
   StyleSheet,
 } from 'react-native';
+import { Picker } from '@react-native-picker/picker';
 import { Marker, Polyline } from 'react-native-maps';
 import * as Location from 'expo-location';
 import axios from 'axios';
@@ -36,7 +37,7 @@ export default function AddTrail({ navigation }) {
 
   // Inputs
   const [name, setName] = useState('');
-  const [difficulty, setDifficulty] = useState('');
+  const [difficulty, setDifficulty] = useState('moderate'); // default: moderate
 
   // Geo state
   const [startCoords, setStartCoords] = useState(null);
@@ -255,12 +256,17 @@ export default function AddTrail({ navigation }) {
           onChangeText={setName}
           autoCapitalize="words"
         />
-        <TextInput
-          style={styles.input}
-          placeholder="Difficulty (optional)"
-          value={difficulty}
-          onChangeText={setDifficulty}
-        />
+        <Text style={styles.label}>Difficulty</Text>
+        <Picker
+          style={styles.picker}
+          selectedValue={difficulty}
+          onValueChange={setDifficulty}
+        >
+          <Picker.Item label="Easy" value="easy" />
+          <Picker.Item label="Moderate" value="moderate" />
+          <Picker.Item label="Hard" value="hard" />
+          <Picker.Item label="Expert" value="expert" />
+        </Picker>
       </View>
 
       {/* Map with tiles via MapBase */}
@@ -304,8 +310,10 @@ const styles = StyleSheet.create({
   container:  { flex: 1, backgroundColor: '#FFF' },
   center:     { flex: 1, justifyContent: 'center', alignItems: 'center' },
   dim:        { color: '#666', marginTop: 8 },
-  form:       { paddingHorizontal: 12, paddingTop: 12 },
-  input: { borderWidth: 1, borderColor: '#CCC', padding: 10, borderRadius: 6, marginBottom: 8 },
+  form:       { paddingHorizontal: 12, paddingTop: 12, paddingBottom: 8 },
+  label:      { fontSize: 14, fontWeight: '600', marginBottom: 4, color: '#333' },
+  input:      { borderWidth: 1, borderColor: '#CCC', padding: 10, borderRadius: 6, marginBottom: 8 },
+  picker:     { marginBottom: 8 },
   mapWrap:    { flex: 1, marginTop: 4 },
   footer:     { padding: 12, gap: 8 },
   hint:       { color: '#666', marginBottom: 4 },

@@ -16,6 +16,9 @@ import { UserContext } from './UserContext';
 import ActiveUserPill from './ActiveUserPill';
 import LeaderboardMarquee from './LeaderboardMarquee';
 
+// NEW: centralize deep-link behavior so back always returns to the list
+import { openRunDetailFromHome, openTrailDetailFromHome } from './navHelpers';
+
 export default function Home({ navigation }) {
   const { user } = useContext(UserContext);
 
@@ -79,12 +82,14 @@ export default function Home({ navigation }) {
     return trails.map(t => ({ ...t, runCount: counts[t.id] || 0 }));
   }, [trails, routes]);
 
+  // UPDATED: deep-link via helpers so the Runs stack always has RunList beneath
   const onRowPress = useCallback(({ run, trail }) => {
-    navigation.navigate('RunDetail', { run, trailName: trail?.name || 'Trail' });
+    openRunDetailFromHome(navigation, { run, trailName: trail?.name || 'Trail' });
   }, [navigation]);
 
+  // UPDATED: deep-link via helpers so the Trails stack always has TrailList beneath
   const onTrailPress = useCallback((trail) => {
-    navigation.navigate('TrailDetail', { trailId: trail.id, trailName: trail.name });
+    openTrailDetailFromHome(navigation, trail);
   }, [navigation]);
 
   if (loading) {
@@ -110,22 +115,22 @@ export default function Home({ navigation }) {
       >
         {trailsWithRunCounts.map((t) => {
           const sel = t.id === selectedTrailId;
-          const disabled = t.runCount === 0; // still tappable if you want; we dim instead
-        return (
-          <TouchableOpacity
-            key={t.id}
-            style={[styles.chip, sel && styles.chipSelected, disabled && styles.chipDisabled]}
-            onPress={() => setSelectedTrailId(t.id)}
-            activeOpacity={0.8}
-          >
-            <Text style={[styles.chipText, sel && styles.chipTextSelected]}>
-              {t.name}
-            </Text>
-            <Text style={[styles.countPill, sel && styles.countPillSelected]}>
-              {t.runCount}
-            </Text>
-          </TouchableOpacity>
-        );
+          const disabled = t.runCount === 0;
+          return (
+            <TouchableOpacity
+              key={t.id}
+              style={[styles.chip, sel && styles.chipSelected, disabled && styles.chipDisabled]}
+              onPress={() => setSelectedTrailId(t.id)}
+              activeOpacity={0.8}
+            >
+              <Text style={[styles.chipText, sel && styles.chipTextSelected]}>
+                {t.name}
+              </Text>
+              <Text style={[styles.countPill, sel && styles.countPillSelected]}>
+                {t.runCount}
+              </Text>
+            </TouchableOpacity>
+          );
         })}
       </ScrollView>
 
@@ -137,7 +142,6 @@ export default function Home({ navigation }) {
         vehicles={vehicles}
         selectedTrailId={selectedTrailId}
         onSelectedTrailIdChange={(tid) => {
-          // only accept auto-cycle updates if the trail is eligible & user hasn't manually selected recently
           if (visibleTrailIdsForCycle.includes(tid)) setSelectedTrailId(tid);
         }}
         cycleMs={4000}

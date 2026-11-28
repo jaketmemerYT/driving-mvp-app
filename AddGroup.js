@@ -1,13 +1,16 @@
 // AddGroup.js
 import React, { useState, useEffect, useLayoutEffect } from 'react';
+import { useContext } from 'react';
 import {
   View, TextInput, Switch, Button, Alert, FlatList,
   TouchableOpacity, Text, StyleSheet
 } from 'react-native';
 import axios from 'axios';
 import { API_BASE } from './config';
+import { UserContext } from './UserContext';
 
 export default function AddGroup({ navigation }) {
+  const { user } = useContext(UserContext) || {};
   const [name, setName]             = useState('');
   const [isPrivate, setPrivate]     = useState(false);
   const [categories, setCategories] = useState([]);
@@ -35,6 +38,7 @@ export default function AddGroup({ navigation }) {
       name:        name.trim(),
       isPrivate,
       categoryIds: selCats,
+      userId: user?.id || null,
     })
     .then(() => navigation.goBack())
     .catch(err => {

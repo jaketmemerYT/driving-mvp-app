@@ -9,10 +9,12 @@ export default function AddUser({ route, navigation }) {
   const editId = route?.params?.userId || null;
   const isEdit = !!editId;
 
-  const { user, setUser } = useContext(UserContext) || {};
+  const { user, setUser, register, refreshUsers } = useContext(UserContext) || {};
 
-  const [name, setName]   = useState('');
+  const [name, setName] = useState('');
   const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [confirm, setConfirm] = useState('');
   const [loading, setLoading] = useState(isEdit);
 
   useLayoutEffect(() => {
@@ -44,21 +46,38 @@ export default function AddUser({ route, navigation }) {
       Alert.alert('Name required', 'Please enter a name.');
       return;
     }
+
+    if (!isEdit) {
+      if (!password || password.length < 6) {
+        Alert.alert('Password required', 'Please enter a password of at least 6 characters.');
+        return;
+      }
+      if (password !== confirm) {
+        Alert.alert('Passwords do not match', 'Please make sure both password fields match.');
+        return;
+      }
+    }
+
     try {
       if (isEdit) {
-        const res = await axios.put(`${API_BASE}/api/users/${editId}`, payload);
-        // if we edited the active user, update context
+        const res = await axios.put(`${API_BASE}/api/users/${editId}`, {
+          ...payload,
+          ...(password ? { password } : {})
+        });
         if (user?.id === editId) setUser?.(res.data);
+        await refreshUsers?.();
         navigation.goBack();
       } else {
-        const res = await axios.post(`${API_BASE}/api/users`, payload);
-        // commonly, activate newly created profile
-        setUser?.(res.data);
-        navigation.popToTop(); // go back to where UserList/Auth leads
+        const created = await register?.(payload.name, payload.email, password);
+        if (created) {
+          setUser?.(created);
+          await refreshUsers?.();
+          navigation.popToTop();
+        }
       }
     } catch (e) {
       console.error(e);
-      Alert.alert('Error', isEdit ? 'Could not save changes.' : 'Could not create profile.');
+      Alert.alert('Error', e.response?.data?.error || (isEdit ? 'Could not save changes.' : 'Could not create profile.'));
     }
   };
 
@@ -77,7 +96,7 @@ export default function AddUser({ route, navigation }) {
         autoCapitalize="words"
       />
 
-      <Text style={styles.label}>Email (optional)</Text>
+      <Text style={styles.label}>Email</Text>
       <TextInput
         style={styles.input}
         value={email}
@@ -86,6 +105,30 @@ export default function AddUser({ route, navigation }) {
         keyboardType="email-address"
         autoCapitalize="none"
       />
+
+      <Text style={styles.label}>{isEdit ? 'New Password (optional)' : 'Password'}</Text>
+      <TextInput
+        style={styles.input}
+        value={password}
+        onChangeText={setPassword}
+        placeholder="••••••••"
+        secureTextEntry
+        autoCapitalize="none"
+      />
+
+      {!isEdit ? (
+        <>
+          <Text style={styles.label}>Confirm Password</Text>
+          <TextInput
+            style={styles.input}
+            value={confirm}
+            onChangeText={setConfirm}
+            placeholder="••••••••"
+            secureTextEntry
+            autoCapitalize="none"
+          />
+        </>
+      ) : null}
 
       <Button title={isEdit ? 'Save Changes' : 'Create Profile'} onPress={onSave} />
     </View>

@@ -6,7 +6,7 @@ import { API_BASE } from './config';
 import { UserContext } from './UserContext';
 
 export default function UserList({ navigation }) {
-  const { user, setUser } = useContext(UserContext) || {};
+  const { user, setUser, logout } = useContext(UserContext) || {};
   const [users, setUsers] = useState(null);
   const activeId = user?.id || null;
 
@@ -36,10 +36,17 @@ export default function UserList({ navigation }) {
   }, [load]);
 
   const makeActive = async (u) => {
+    if (!user) {
+      navigation.navigate('Login', { email: u.email });
+      return;
+    }
+
     try {
-      setUser?.(u); // context drives app to MainTabs
+      await logout();
+      navigation.navigate('Login', { email: u.email });
     } catch (e) {
-      console.error(e);
+      console.error('Profile switch failed', e);
+      Alert.alert('Could not switch profile', e.message || 'Please try again.');
     }
   };
 
@@ -103,6 +110,7 @@ export default function UserList({ navigation }) {
                   {item.name} {isActive ? <Text style={styles.activePill}> • Active</Text> : null}
                 </Text>
                 {item.email ? <Text style={styles.dim}>{item.email}</Text> : null}
+                <Text style={styles.roleLabel}>{item.role || 'user'}</Text>
               </View>
               <Text style={styles.action} onPress={() => editUser(item)}>Edit</Text>
               <Text style={[styles.action, styles.destructive]} onPress={() => deleteUser(item)}>Delete</Text>
@@ -133,6 +141,7 @@ const styles = StyleSheet.create({
   name: { fontWeight: '700', color: '#0F172A' },
   activePill: { color: '#10B981', fontWeight: '700' },
   dim: { color: '#64748B', marginTop: 2 },
+  roleLabel: { marginTop: 6, color: '#334155', fontSize: 12, fontWeight: '600' },
   action: { color: '#007AFF', fontWeight: '600', paddingHorizontal: 6, paddingVertical: 4 },
   destructive: { color: '#DC2626' },
 });

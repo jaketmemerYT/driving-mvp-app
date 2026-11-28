@@ -48,6 +48,10 @@ A React Native (Expo) MVP for authoring trails, recording runs, and comparing on
   - `liveRouteColor`, `officialRouteColor`, `warningColor1`, `warningColor2`
   - `warningThreshold1` (ft), `warningThreshold2` (ft)
 
+## End-to-End Architecture
+
+See [ARCHITECTURE.md](./ARCHITECTURE.md) for Mermaid diagrams of the device, Expo, ngrok, API, SQLite, image-upload, route-recording, and leaderboard flows, plus a cloud-scaling target.
+
 ---
 
 ## Colors & Deviation
@@ -117,13 +121,17 @@ A React Native (Expo) MVP for authoring trails, recording runs, and comparing on
 
 ## Data & API
 
-Assumed REST endpoints (adjust to your backend):
+The app connects to the Express API in [`driving-mvp-api`](https://github.com/jaketmemerYT/driving-mvp-api). Set `EXPO_PUBLIC_API_BASE` in an ignored `.env.local` file, or set `API_BASE` in Expo app config. Without either, the app uses localhost (`10.0.2.2` on Android emulators).
+
+The API persists profiles, groups, trails, runs, settings, and vehicle-photo paths in SQLite. Vehicle image bytes are stored on the API host under `uploads/vehicles/` and served from `/uploads`; the photo bytes are not embedded in SQLite. SQLite files and uploaded media are runtime data and are intentionally excluded from Git. Back up the database and upload directory together.
+
+To populate a fresh local database with demo profiles and vehicles, run `node seed.js` from the API repository. This seed data has no vehicle photos or completed runs; add profiles, upload images, and record runs in the app to create local dashboard and leaderboard examples. Do not use the demo credentials or seed data in a public deployment.
 
 - Users:  
-  `GET /api/users`, `GET /api/users/:id`, `POST /api/users`, `PUT /api/users/:id`, `DELETE /api/users/:id`
+  `GET /api/users`, `GET /api/users/:id`, `POST /api/auth/register`, `POST /api/auth/login`
 
 - Vehicles:  
-  `GET /api/vehicles?userId=...`, `POST /api/vehicles`, `PUT /api/vehicles/:id`, `DELETE /api/vehicles/:id`
+  `GET /api/vehicles?userId=...`, `POST /api/vehicles`, `POST /api/vehicles/:id/photo`, `DELETE /api/vehicles/:id`
 
 - Trails:  
   `GET /api/trailheads`, `GET /api/trailheads/:id`, `POST /api/trailheads`  
@@ -160,7 +168,8 @@ Assumed REST endpoints (adjust to your backend):
 ## Development
 
 - Expo managed: `npx expo install` for deps (including `expo-haptics`).
-- Maps: configure Google Maps / Apple Maps as usual; **optional** MapTiler key in `config.js` to enable UrlTile overlay.
+- API URL: set `EXPO_PUBLIC_API_BASE=https://your-api-host` in `.env.local`. The API `run_all.bat` writes the current development ngrok URL to this ignored file before starting Expo.
+- Maps: configure Google Maps / Apple Maps as usual; optionally set `EXPO_PUBLIC_MAPTILER_KEY` in `.env.local` to enable MapTiler tiles.
 - Preferences are stored in `UserContext`’s user object; saving them triggers re-renders and thumbnail refresh via signatures.
 
 ---

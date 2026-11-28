@@ -24,7 +24,31 @@ export default function ActiveUserPill() {
       </View>
       <TouchableOpacity
         style={styles.switchBtn}
-        onPress={() => navigation.navigate('UserList')}
+        onPress={() => {
+          const tryNavigateProfiles = (nav) => {
+            if (!nav?.getState) return false;
+            const routes = nav.getState()?.routeNames || [];
+            if (routes.includes('Profiles')) {
+              nav.navigate('Profiles');
+              return true;
+            }
+            if (routes.includes('ProfileHome')) {
+              nav.navigate('ProfileHome', { screen: 'Profiles' });
+              return true;
+            }
+            if (routes.includes('ProfileTab')) {
+              nav.navigate('ProfileTab', { screen: 'ProfileHome', params: { screen: 'Profiles' } });
+              return true;
+            }
+            return false;
+          };
+
+          if (tryNavigateProfiles(navigation)) return;
+          const parent = navigation.getParent?.();
+          if (tryNavigateProfiles(parent)) return;
+          const grandParent = parent?.getParent?.();
+          tryNavigateProfiles(grandParent);
+        }}
         activeOpacity={0.85}
       >
         <Text style={styles.switchTxt}>Switch</Text>

@@ -46,9 +46,10 @@ export default function AddVehicle({ navigation }) {
       .then(() => navigation.goBack())
       .catch(err => {
         console.error(err);
+        const networkHint = err.message === 'Network Error' ? 'Unable to reach the backend. On Android emulator use 10.0.2.2:3000.' : '';
         Alert.alert(
           'Error adding vehicle',
-          err.response?.data?.error || err.message
+          `${err.response?.data?.error || err.message || 'Could not add vehicle.'} ${networkHint}`.trim()
         );
       });
   };
