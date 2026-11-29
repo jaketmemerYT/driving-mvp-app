@@ -164,6 +164,7 @@ export default function RunDetail({ route, navigation }) {
     <View style={styles.container}>
       <View style={styles.certPanel}>
         <Text style={styles.certTitle}>Run Metadata</Text>
+        <Text style={styles.certMeta}>Run: {run?.name || `${trailName || 'Trail'} Run`}</Text>
         <Text style={styles.certMeta}>Driver: {ownerName || 'Unknown'}</Text>
         <Text style={styles.certMeta}>
           Duration: {Math.round(run?.duration || 0)}s • Distance: {Number((run?.distance || 0) / 1000).toFixed(2)} km

@@ -47,16 +47,17 @@ export default function Home({ navigation }) {
 
         const t = Array.isArray(tRes.data) ? tRes.data : [];
         const r = Array.isArray(rRes.data) ? rRes.data : [];
+        const leaderboardEligibleRuns = r.filter((run) => run?.driftStatus !== 'fail');
         const u = Array.isArray(uRes.data) ? uRes.data : [];
         const v = Array.isArray(vRes.data) ? vRes.data : [];
 
         setTrails(t);
-        setRoutes(r);
+        setRoutes(leaderboardEligibleRuns);
         setUsers(u);
         setVehicles(v);
 
         // Pick a sensible initial trail: most popular or first
-        const counts = r.reduce((acc, run) => {
+        const counts = leaderboardEligibleRuns.reduce((acc, run) => {
           acc[run.trailId] = (acc[run.trailId] || 0) + 1;
           return acc;
         }, {});

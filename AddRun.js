@@ -22,6 +22,12 @@ import { openExternalMapToCoordinate } from './navigationUtils';
 const TOTAL_STEPS = 4;
 const TRAILHEAD_ARRIVAL_RADIUS_M = 20;
 
+function formatRunName(trailName, index) {
+  const base = String(trailName || 'Trail').trim() || 'Trail';
+  const runNumber = Number.isFinite(Number(index)) && Number(index) > 0 ? Math.floor(Number(index)) : 1;
+  return `${base} - Run #${runNumber}`;
+}
+
 function regionFromRoute(route = []) {
   const pts = route.filter((p) => p && typeof p.latitude === 'number' && typeof p.longitude === 'number');
   if (!pts.length) return { latitude: 37.7749, longitude: -122.4194, latitudeDelta: 0.2, longitudeDelta: 0.2 };
@@ -64,7 +70,11 @@ export default function AddRun({ route, navigation }) {
   const [trailheadDistanceM, setTrailheadDistanceM] = useState(null);
   const [trailheadArrived, setTrailheadArrived] = useState(false);
   const [locationStatus, setLocationStatus] = useState('unknown');
+  const [currentCoords, setCurrentCoords] = useState(null);
+  const [nextTrailRunNumber, setNextTrailRunNumber] = useState(1);
   const trailheadWatchRef = useRef(null);
+  const autoRunNameRef = useRef('');
+  const hasUserSelectedTrailRef = useRef(!!preselectedTrailId);
 
   useLayoutEffect(() => {
     navigation.setOptions({ title: 'New Run Wizard' });
@@ -87,7 +97,6 @@ export default function AddRun({ route, navigation }) {
         setCategories(Array.isArray(cRes.data) ? cRes.data : []);
         setVehicles(Array.isArray(vRes.data) ? vRes.data : []);
         if (!groupId && Array.isArray(gRes.data) && gRes.data.length) setGroupId(gRes.data[0].id);
-        if (!trailId && Array.isArray(tRes.data) && tRes.data.length) setTrailId(tRes.data[0].id);
         if (!vehicleId && Array.isArray(vRes.data) && vRes.data.length === 1) setVehicleId(vRes.data[0].id);
       } catch (e) {
         console.error('AddRun load failed:', e);
@@ -114,6 +123,29 @@ export default function AddRun({ route, navigation }) {
   );
 
   const selectedTrailCoords = selectedTrail?.coords || null;
+  const sortedTrailheads = useMemo(() => {
+    if (!currentCoords) return trailheads;
+    return [...trailheads].sort((a, b) => {
+      const da =
+        a?.coords && Number.isFinite(Number(a.coords.latitude)) && Number.isFinite(Number(a.coords.longitude))
+          ? haversineMeters(currentCoords, a.coords)
+          : Number.POSITIVE_INFINITY;
+      const db =
+        b?.coords && Number.isFinite(Number(b.coords.latitude)) && Number.isFinite(Number(b.coords.longitude))
+          ? haversineMeters(currentCoords, b.coords)
+          : Number.POSITIVE_INFINITY;
+      return da - db;
+    });
+  }, [currentCoords, trailheads]);
+
+  useEffect(() => {
+    if (!sortedTrailheads.length) return;
+    if (hasUserSelectedTrailRef.current) return;
+    const nearestId = sortedTrailheads[0].id;
+    if (nearestId && nearestId !== trailId) {
+      setTrailId(nearestId);
+    }
+  }, [sortedTrailheads, trailId]);
 
   useEffect(() => {
     let active = true;
@@ -126,7 +158,12 @@ export default function AddRun({ route, navigation }) {
     };
 
     const onLocation = (loc) => {
-      if (!active || !selectedTrailCoords) return;
+      if (!active) return;
+      setCurrentCoords({
+        latitude: Number(loc.coords.latitude),
+        longitude: Number(loc.coords.longitude),
+      });
+      if (!selectedTrailCoords) return;
       const d = haversineMeters(loc.coords, selectedTrailCoords);
       if (!Number.isFinite(d)) return;
       setTrailheadDistanceM(d);
@@ -136,9 +173,6 @@ export default function AddRun({ route, navigation }) {
     if (!selectedTrailCoords) {
       setTrailheadDistanceM(null);
       setTrailheadArrived(false);
-      setLocationStatus('unknown');
-      clearTrailheadWatch();
-      return () => clearTrailheadWatch();
     }
 
     (async () => {
@@ -165,6 +199,44 @@ export default function AddRun({ route, navigation }) {
       clearTrailheadWatch();
     };
   }, [selectedTrailCoords?.latitude, selectedTrailCoords?.longitude]);
+
+  useEffect(() => {
+    let active = true;
+    if (!trailId) {
+      setNextTrailRunNumber(1);
+      return;
+    }
+    (async () => {
+      try {
+        const res = await axios.get(`${API_BASE}/api/routes?trailId=${encodeURIComponent(trailId)}`);
+        if (!active) return;
+        const count = Array.isArray(res.data) ? res.data.length : 0;
+        setNextTrailRunNumber(count + 1);
+      } catch (err) {
+        console.warn('Unable to fetch runs for default run name:', err?.message || err);
+        if (active) setNextTrailRunNumber(1);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [trailId]);
+
+  const defaultRunName = useMemo(
+    () => formatRunName(selectedTrail?.name || 'Trail', nextTrailRunNumber),
+    [selectedTrail?.name, nextTrailRunNumber]
+  );
+
+  useEffect(() => {
+    if (!selectedTrail) return;
+    const previousAuto = autoRunNameRef.current;
+    if (!name || name === previousAuto) {
+      setName(defaultRunName);
+      autoRunNameRef.current = defaultRunName;
+      return;
+    }
+    autoRunNameRef.current = defaultRunName;
+  }, [defaultRunName, selectedTrail, name]);
 
   const handleNavigateToTrailhead = useCallback(async () => {
     try {
@@ -195,7 +267,8 @@ export default function AddRun({ route, navigation }) {
     navigation.navigate('Tracker', {
       userId: user.id,
       trailId,
-      trailName: name || selectedTrail?.name,
+      trailName: selectedTrail?.name,
+      runName: String(name || '').trim() || defaultRunName,
       groupId,
       categoryIds: selCats,
       vehicleId,
@@ -226,15 +299,23 @@ export default function AddRun({ route, navigation }) {
         {step === 1 && (
           <>
             <Text style={styles.label}>Select Trail</Text>
-            {trailheads.map((t) => (
+            {sortedTrailheads.map((t) => (
               <TouchableOpacity
                 key={t.id}
                 style={[styles.card, trailId === t.id && styles.selected]}
-                onPress={() => setTrailId(t.id)}
+                onPress={() => {
+                  hasUserSelectedTrailRef.current = true;
+                  setTrailId(t.id);
+                }}
               >
                 <Text style={styles.cardTitle}>{t.name}</Text>
                 <Text style={styles.cardMeta}>
-                  {t.difficulty || 'Unknown'} • {new Date(t.timestamp || Date.now()).toLocaleDateString()}
+                  {t.difficulty || 'Unknown'}
+                  {' • '}
+                  {new Date(t.timestamp || Date.now()).toLocaleDateString()}
+                  {currentCoords && t?.coords
+                    ? ` • ${Math.round(haversineMeters(currentCoords, t.coords))}m away`
+                    : ''}
                 </Text>
                 <View style={styles.thumbWrap}>
                   <MapThumbSnapshot
@@ -274,7 +355,7 @@ export default function AddRun({ route, navigation }) {
             <Text style={styles.label}>Optional Run Name</Text>
             <TextInput
               style={styles.input}
-              placeholder={selectedTrail?.name || 'Run name'}
+              placeholder={defaultRunName}
               value={name}
               onChangeText={setName}
             />
@@ -327,6 +408,7 @@ export default function AddRun({ route, navigation }) {
             <Text style={styles.label}>Review</Text>
             <View style={styles.reviewCard}>
               <Text style={styles.reviewText}>Driver: {user?.name || 'Unknown'}</Text>
+              <Text style={styles.reviewText}>Run: {(String(name || '').trim() || defaultRunName)}</Text>
               <Text style={styles.reviewText}>Trail: {selectedTrail?.name || 'Not selected'}</Text>
               <Text style={styles.reviewText}>Group: {selectedGroup?.name || 'Not selected'}</Text>
               <Text style={styles.reviewText}>Vehicle: {selectedVehicle ? `${selectedVehicle.make} ${selectedVehicle.model}` : 'Not selected'}</Text>

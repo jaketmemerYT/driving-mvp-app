@@ -45,14 +45,19 @@ export default function LeaderboardMarquee({
     return () => sub.remove();
   }, []);
 
+  const eligibleRoutes = useMemo(
+    () => (Array.isArray(routes) ? routes.filter((r) => r?.driftStatus !== 'fail') : []),
+    [routes]
+  );
+
   // Build “eligible” trail list for auto-cycle (has >=1 run)
   const trailsWithRuns = useMemo(() => {
     const byTrail = new Map();
-    routes.forEach(r => {
+    eligibleRoutes.forEach(r => {
       byTrail.set(r.trailId, (byTrail.get(r.trailId) || 0) + 1);
     });
     return trails.filter(t => (byTrail.get(t.id) || 0) > 0);
-  }, [trails, routes]);
+  }, [trails, eligibleRoutes]);
 
   // If selectedTrailId is not provided, maintain our own index; else mirror the parent’s selection
   const [internalIndex, setInternalIndex] = useState(0);
@@ -118,11 +123,11 @@ export default function LeaderboardMarquee({
 
   const top5 = useMemo(() => {
     if (!effectiveTrail) return [];
-    return routes
+    return eligibleRoutes
       .filter(r => r.trailId === effectiveTrail.id)
       .sort((a, b) => a.duration - b.duration)
       .slice(0, 5);
-  }, [routes, effectiveTrail]);
+  }, [eligibleRoutes, effectiveTrail]);
 
   // Pad to 5 rows for stable height
   const rows = useMemo(() => {

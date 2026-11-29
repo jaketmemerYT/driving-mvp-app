@@ -111,7 +111,8 @@ const RunRow = memo(function RunRow({
 
   return (
     <TouchableOpacity style={styles.item} onPress={onPress} activeOpacity={0.85}>
-      <Text style={styles.title}>{trailName}</Text>
+      <Text style={styles.title}>{item.name || trailName}</Text>
+      {item.name ? <Text style={styles.subtitle}>Trail: {trailName}</Text> : null}
       <Text style={styles.subtitle}>Driver: {ownerName || 'Unknown'}</Text>
 
       <View style={styles.badgesRow}>

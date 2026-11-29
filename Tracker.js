@@ -62,6 +62,7 @@ export default function Tracker({ route, navigation }) {
   const {
     trailId,
     trailName,
+    runName: selectedRunName, // optional
     startCoords: startFromDetail, // optional
     endCoords: endFromDetail,     // optional
     vehicleId: preselectedVehicleId, // optional
@@ -346,6 +347,7 @@ export default function Tracker({ route, navigation }) {
     try {
       const payload = {
         trailId,
+        name: selectedRunName || null,
         coords: runCoords,
         duration,
         avgSpeed,

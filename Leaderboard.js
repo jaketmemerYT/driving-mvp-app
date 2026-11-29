@@ -84,7 +84,7 @@ export default function LeaderboardMarquee({ dwellMs = 4000, maxRows = 5, pauseO
 
   const totalRunsForActive = useMemo(() => {
     if (!activeTrail) return 0;
-    return routes.filter(r => r.trailId === activeTrail.id).length;
+    return routes.filter((r) => r.trailId === activeTrail.id && r.driftStatus !== 'fail').length;
   }, [routes, activeTrail]);
 
   // autoplay

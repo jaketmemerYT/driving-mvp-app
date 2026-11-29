@@ -106,6 +106,7 @@ See [ARCHITECTURE.md](./ARCHITECTURE.md) for Mermaid diagrams of the device, Exp
   - Shows driver profile name and high-value run metadata.
   - Shows creator-only metric chips (for run owner profile) such as top speed and peak signal.
   - Shows RF certification badges (when present) from API route certification records.
+  - Shows run names when present (default naming: `Trail Name - Run #N`).
   - Re-snapshots when `signatureRunThumb` changes.
 - **RunDetail**:  
   - Read-only map of the run vs. official route; honors Preferences colors.
@@ -120,6 +121,8 @@ See [ARCHITECTURE.md](./ARCHITECTURE.md) for Mermaid diagrams of the device, Exp
     3) choose vehicle,
     4) review and start.
   - Trailhead presence is enforced before run start; Start Run remains disabled until device is within trailhead radius.
+  - Trail list is proximity-aware (nearest trailhead shown first) and auto-selects nearest by default until manually changed.
+  - Default run name is auto-generated as `Trail Name - Run #N` using the next run index for that trail.
 
 ### Tracker
 - Live recorder:
