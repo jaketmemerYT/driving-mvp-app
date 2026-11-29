@@ -217,11 +217,11 @@ export default function AddTrail({ navigation }) {
       }
 
       let routeToSave = route;
-      if (!routeToSave.length || routeToSave.length < 2) {
+      if ((!routeToSave.length || routeToSave.length < 2) && manualWaypoints.length > 0) {
         routeToSave = interpolateRouteFromWaypoints(startCoords, manualWaypoints, endCoords);
       }
       if (routeToSave.length < 2) {
-        return Alert.alert('Route required', 'Record a short route or add waypoints before saving.');
+        return Alert.alert('Route required', 'Record a short route, or add waypoint(s) before saving.');
       }
 
       const payload = {
@@ -336,7 +336,7 @@ export default function AddTrail({ navigation }) {
       </ScrollView>
 
       <View style={styles.mapWrap}>
-        <MapBase ref={mapRef} initialRegion={region} onPress={onMapPress}>
+        <MapBase ref={mapRef} style={styles.map} initialRegion={region} onPress={onMapPress}>
           {startCoords && <Marker coordinate={startCoords} title="Trail Start" pinColor="#007AFF" />}
           {endCoords && <Marker coordinate={endCoords} pinColor="green" title="Target Endpoint" />}
           {manualWaypoints.map((wp, idx) => (
@@ -355,7 +355,17 @@ export default function AddTrail({ navigation }) {
       <View style={styles.footer}>
         <View style={styles.row}>
           <Button title={addWaypointMode ? 'Tap: Waypoint Mode ON' : 'Tap: Endpoint Mode ON'} onPress={() => setAddWaypointMode((s) => !s)} />
-          <Button title="Save Trail Now" onPress={saveTrail} disabled={!selectedVehicleId || recording} />
+          <Button
+            title="Save Trail Now"
+            onPress={saveTrail}
+            disabled={
+              !selectedVehicleId ||
+              recording ||
+              !name.trim() ||
+              !endCoords ||
+              (route.length < 2 && manualWaypoints.length === 0)
+            }
+          />
         </View>
         {manualWaypoints.length > 0 ? (
           <View style={styles.waypointList}>
@@ -396,10 +406,11 @@ const styles = StyleSheet.create({
   dim: { color: '#666', marginTop: 8 },
   form: { maxHeight: 250, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: '#ddd' },
   formContent: { paddingHorizontal: 12, paddingTop: 12, paddingBottom: 8 },
+  map: { flex: 1 },
   label: { fontSize: 14, fontWeight: '600', marginBottom: 4, color: '#333' },
   input: { borderWidth: 1, borderColor: '#CCC', padding: 10, borderRadius: 6, marginBottom: 8 },
   picker: { marginBottom: 8 },
-  mapWrap: { flex: 1, marginTop: 4 },
+  mapWrap: { flex: 1, minHeight: 260, marginTop: 4 },
   footer: { padding: 12 },
   hint: { color: '#666', marginBottom: 8 },
   row: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 8 },
