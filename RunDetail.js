@@ -8,6 +8,7 @@ import { API_BASE } from './config';
 import { useRouteColors } from './useRouteColors';
 import { buildDeviationSegments } from './geoUtils';
 import { UserContext } from './UserContext';
+import { computeOwnerRunInsights } from './runInsights';
 
 export default function RunDetail({ route, navigation }) {
   const { user } = useContext(UserContext);
@@ -19,6 +20,7 @@ export default function RunDetail({ route, navigation }) {
   const [certification, setCertification] = useState(initialCertification || null);
   const [signalAnalysis, setSignalAnalysis] = useState(initialSignalAnalysis || null);
   const [loading, setLoading] = useState(true);
+  const [ownerInsight, setOwnerInsight] = useState(null);
   const mapRef = useRef(null);
 
   useLayoutEffect(() => {
@@ -102,6 +104,30 @@ export default function RunDetail({ route, navigation }) {
       active = false;
     };
   }, [initialSignalAnalysis, run?.id]);
+
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      if (!run?.id || !run?.trailId || !run?.userId) {
+        if (active) setOwnerInsight(null);
+        return;
+      }
+      try {
+        const res = await axios.get(
+          `${API_BASE}/api/routes?userId=${encodeURIComponent(run.userId)}&trailId=${encodeURIComponent(run.trailId)}`
+        );
+        if (!active) return;
+        const insightsByRunId = computeOwnerRunInsights(Array.isArray(res.data) ? res.data : [], run.userId);
+        setOwnerInsight(insightsByRunId[run.id] || null);
+      } catch (e) {
+        console.warn('RunDetail owner insight fetch error:', e?.message || e);
+        if (active) setOwnerInsight(null);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [run?.id, run?.trailId, run?.userId]);
 
   const officialRoute = useMemo(
     () => (trail?.route && Array.isArray(trail.route) ? trail.route : []),
@@ -213,6 +239,22 @@ export default function RunDetail({ route, navigation }) {
       {isOwner ? (
         <View style={styles.certPanel}>
           <Text style={styles.certTitle}>Creator-Only Insights</Text>
+          {ownerInsight?.isPersonalBest ? (
+            <Text style={styles.certMeta}>🏁 This run is your personal best on this trail.</Text>
+          ) : Number.isFinite(ownerInsight?.deltaFromBestS) ? (
+            <Text style={styles.certMeta}>Time from personal best: +{Math.round(ownerInsight.deltaFromBestS)}s</Text>
+          ) : null}
+          {Number.isFinite(ownerInsight?.deltaFromPreviousS) ? (
+            <Text style={styles.certMeta}>
+              {ownerInsight.deltaFromPreviousS <= 0 ? 'Improved' : 'Slower'} by {Math.abs(Math.round(ownerInsight.deltaFromPreviousS))}s vs your previous trail run
+            </Text>
+          ) : null}
+          {Number.isFinite(ownerInsight?.bestDurationS) ? (
+            <Text style={styles.certMeta}>Best trail duration: {Math.round(ownerInsight.bestDurationS)}s</Text>
+          ) : null}
+          {Number.isFinite(ownerInsight?.completedRunsOnTrail) ? (
+            <Text style={styles.certMeta}>Completed runs on this trail: {ownerInsight.completedRunsOnTrail}</Text>
+          ) : null}
           <Text style={styles.certMeta}>
             Peak signal strength: {peakSignalScore == null ? 'n/a' : `${Math.round(peakSignalScore * 100)}%`}
           </Text>

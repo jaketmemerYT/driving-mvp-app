@@ -19,6 +19,7 @@ import { useRouteColors } from './useRouteColors';
 import { buildDeviationSegments } from './geoUtils';
 import MapThumbSnapshot from './MapThumbSnapshot';
 import { UserContext } from './UserContext';
+import { computeOwnerRunInsights } from './runInsights';
 
 const MAX_RUN_PTS = 300;
 const MAX_OFFICIAL_PTS = 200;
@@ -76,6 +77,7 @@ const RunRow = memo(function RunRow({
   isOwner,
   certification,
   signalAnalysis,
+  ownerInsight,
   colors,   // {liveColor, officialColor, warn1Color, warn2Color, warningThreshold1, warningThreshold2}
   cacheKey, // signatureRunThumb
   onPress,
@@ -158,6 +160,15 @@ const RunRow = memo(function RunRow({
       {isOwner ? (
         <View style={styles.metaRow}>
           <Text style={styles.metaChip}>Top speed: {Number(item.maxSpeed || 0).toFixed(1)} m/s</Text>
+          {ownerInsight?.isPersonalBest ? <Text style={styles.metaChip}>🏁 Personal best</Text> : null}
+          {!ownerInsight?.isPersonalBest && Number.isFinite(ownerInsight?.deltaFromBestS) ? (
+            <Text style={styles.metaChip}>+{Math.round(ownerInsight.deltaFromBestS)}s vs PB</Text>
+          ) : null}
+          {Number.isFinite(ownerInsight?.deltaFromPreviousS) ? (
+            <Text style={styles.metaChip}>
+              {ownerInsight.deltaFromPreviousS <= 0 ? 'Improved' : 'Slower'} {Math.abs(Math.round(ownerInsight.deltaFromPreviousS))}s vs last
+            </Text>
+          ) : null}
           <Text style={styles.metaChip}>
             Peak signal:{' '}
             {Array.isArray(signalAnalysis?.observations) && signalAnalysis.observations.length
@@ -240,6 +251,7 @@ export default function RunList({ navigation }) {
   const [certificationsByRouteId, setCertificationsByRouteId] = useState({});
   const [signalAnalysesByRouteId, setSignalAnalysesByRouteId] = useState({});
   const [userNamesById, setUserNamesById] = useState({});
+  const [ownerInsightsByRunId, setOwnerInsightsByRunId] = useState({});
 
   useLayoutEffect(() => {
     navigation.setOptions({
@@ -264,6 +276,11 @@ export default function RunList({ navigation }) {
 
           const sortedRuns = (rRes.data || []).sort((a, b) => b.timestamp - a.timestamp);
           setRuns(sortedRuns);
+          if (user?.id) {
+            setOwnerInsightsByRunId(computeOwnerRunInsights(sortedRuns, user.id));
+          } else {
+            setOwnerInsightsByRunId({});
+          }
           if (sortedRuns.length) {
             const routeIds = sortedRuns.slice(0, 80).map((r) => r.id).filter(Boolean);
             if (routeIds.length) {
@@ -336,7 +353,7 @@ export default function RunList({ navigation }) {
       };
       loadAll();
       return () => { cancelled = true; };
-    }, [])
+    }, [user?.id])
   );
 
   if (!runs || !categories.length || !groups.length) {
@@ -419,6 +436,7 @@ export default function RunList({ navigation }) {
                 isOwner={user?.id === item.userId}
                 certification={certificationsByRouteId[item.id]}
                 signalAnalysis={signalAnalysesByRouteId[item.id]}
+                ownerInsight={ownerInsightsByRunId[item.id] || null}
                 colors={colors}
                 cacheKey={`run:${item.id}:${signatureRunThumb}`} // <— only run-related prefs
                 onPress={() =>

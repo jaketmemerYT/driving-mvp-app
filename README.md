@@ -107,11 +107,13 @@ See [ARCHITECTURE.md](./ARCHITECTURE.md) for Mermaid diagrams of the device, Exp
   - Shows creator-only metric chips (for run owner profile) such as top speed and peak signal.
   - Shows RF certification badges (when present) from API route certification records.
   - Shows run names when present (default naming: `Trail Name - Run #N`).
+  - Owner-focused progress chips include personal-best and improvement deltas versus prior attempts.
   - Re-snapshots when `signatureRunThumb` changes.
 - **RunDetail**:  
   - Read-only map of the run vs. official route; honors Preferences colors.
   - Shows top-level run metadata (driver, duration, distance, speeds, timestamp).
   - Keeps creator-focused deeper insights visible to the run owner profile.
+  - Adds personal performance intelligence for owners: personal-best detection, delta-to-best, and delta-vs-previous run.
   - Displays route certification status, detector, and headline metrics.
   - Displays waypoint signal coverage and separate trail-drift outcome.
 - **AddRun**:  
