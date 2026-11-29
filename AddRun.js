@@ -1,50 +1,115 @@
-// AddRun.js
-import React, { useState, useEffect, useContext, useLayoutEffect } from 'react';
+import React, { useState, useEffect, useContext, useLayoutEffect, useMemo } from 'react';
 import {
-  View, Text, Button, TextInput,
-  FlatList, TouchableOpacity, StyleSheet, Alert, ScrollView
+  View,
+  Text,
+  Button,
+  TextInput,
+  TouchableOpacity,
+  StyleSheet,
+  Alert,
+  ScrollView,
 } from 'react-native';
+import { Polyline } from 'react-native-maps';
 import axios from 'axios';
-import { useNavigation } from '@react-navigation/native';
 import { UserContext } from './UserContext';
-import { API_BASE }   from './config';
+import { API_BASE } from './config';
+import MapThumbSnapshot from './MapThumbSnapshot';
+import { useRouteColors } from './useRouteColors';
 
-export default function AddRun() {
-  const nav = useNavigation();
+const TOTAL_STEPS = 4;
+
+function regionFromRoute(route = []) {
+  const pts = route.filter((p) => p && typeof p.latitude === 'number' && typeof p.longitude === 'number');
+  if (!pts.length) return { latitude: 37.7749, longitude: -122.4194, latitudeDelta: 0.2, longitudeDelta: 0.2 };
+  let minLat = Infinity;
+  let maxLat = -Infinity;
+  let minLon = Infinity;
+  let maxLon = -Infinity;
+  pts.forEach((p) => {
+    if (p.latitude < minLat) minLat = p.latitude;
+    if (p.latitude > maxLat) maxLat = p.latitude;
+    if (p.longitude < minLon) minLon = p.longitude;
+    if (p.longitude > maxLon) maxLon = p.longitude;
+  });
+  const latSpan = Math.max(0.01, maxLat - minLat);
+  const lonSpan = Math.max(0.01, maxLon - minLon);
+  return {
+    latitude: (minLat + maxLat) / 2,
+    longitude: (minLon + maxLon) / 2,
+    latitudeDelta: latSpan * 1.3,
+    longitudeDelta: lonSpan * 1.3,
+  };
+}
+
+export default function AddRun({ route, navigation }) {
   const { user } = useContext(UserContext);
+  const { officialColor, signatureOfficial } = useRouteColors();
+  const preselectedTrailId = route?.params?.trailId || null;
 
+  const [step, setStep] = useState(1);
+  const [loading, setLoading] = useState(true);
   const [trailheads, setTrailheads] = useState([]);
-  const [groups, setGroups]         = useState([]);
+  const [groups, setGroups] = useState([]);
   const [categories, setCategories] = useState([]);
-  const [vehicles, setVehicles]     = useState([]);
-
-  const [name, setName]             = useState('');
-  const [trailId, setTrailId]       = useState(null);
-  const [groupId, setGroupId]       = useState(null);
-  const [selCats, setSelCats]       = useState([]);
-  const [vehicleId, setVehicleId]   = useState(null);
+  const [vehicles, setVehicles] = useState([]);
+  const [name, setName] = useState('');
+  const [trailId, setTrailId] = useState(preselectedTrailId);
+  const [groupId, setGroupId] = useState(null);
+  const [selCats, setSelCats] = useState([]);
+  const [vehicleId, setVehicleId] = useState(null);
 
   useLayoutEffect(() => {
-    nav.setOptions({ title: 'New Run' });
-  }, [nav]);
+    navigation.setOptions({ title: 'New Run Wizard' });
+  }, [navigation]);
 
   useEffect(() => {
-    Promise.all([
-      axios.get(`${API_BASE}/api/trailheads`),
-      axios.get(`${API_BASE}/api/groups`),
-      axios.get(`${API_BASE}/api/categories`),
-      axios.get(`${API_BASE}/api/vehicles`),
-    ]).then(([tRes, gRes, cRes, vRes]) => {
-      setTrailheads(tRes.data);
-      setGroups(gRes.data);
-      setCategories(cRes.data);
-      setVehicles(vRes.data);
-    }).catch(console.error);
-  }, []);
+    let active = true;
+    (async () => {
+      setLoading(true);
+      try {
+        const [tRes, gRes, cRes, vRes] = await Promise.all([
+          axios.get(`${API_BASE}/api/trailheads`),
+          axios.get(`${API_BASE}/api/groups`),
+          axios.get(`${API_BASE}/api/categories`),
+          axios.get(`${API_BASE}/api/vehicles?userId=${encodeURIComponent(user?.id || '')}`),
+        ]);
+        if (!active) return;
+        setTrailheads(Array.isArray(tRes.data) ? tRes.data : []);
+        setGroups(Array.isArray(gRes.data) ? gRes.data : []);
+        setCategories(Array.isArray(cRes.data) ? cRes.data : []);
+        setVehicles(Array.isArray(vRes.data) ? vRes.data : []);
+        if (!groupId && Array.isArray(gRes.data) && gRes.data.length) setGroupId(gRes.data[0].id);
+        if (!trailId && Array.isArray(tRes.data) && tRes.data.length) setTrailId(tRes.data[0].id);
+        if (!vehicleId && Array.isArray(vRes.data) && vRes.data.length === 1) setVehicleId(vRes.data[0].id);
+      } catch (e) {
+        console.error('AddRun load failed:', e);
+        Alert.alert('Error', 'Could not load run setup data.');
+      } finally {
+        if (active) setLoading(false);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [groupId, trailId, user?.id, vehicleId]);
 
-  const toggleCat = id => {
-    setSelCats(s => s.includes(id) ? s.filter(x=>x!==id) : [...s,id]);
+  const toggleCat = (id) => {
+    setSelCats((s) => (s.includes(id) ? s.filter((x) => x !== id) : [...s, id]));
   };
+
+  const selectedTrail = useMemo(() => trailheads.find((t) => t.id === trailId) || null, [trailheads, trailId]);
+  const selectedGroup = useMemo(() => groups.find((g) => g.id === groupId) || null, [groups, groupId]);
+  const selectedVehicle = useMemo(() => vehicles.find((v) => v.id === vehicleId) || null, [vehicles, vehicleId]);
+  const selectedCategoryNames = useMemo(
+    () => categories.filter((c) => selCats.includes(c.id)).map((c) => c.name),
+    [categories, selCats]
+  );
+
+  const canNext =
+    (step === 1 && !!trailId) ||
+    (step === 2 && !!groupId) ||
+    (step === 3 && !!vehicleId) ||
+    step === 4;
 
   const begin = () => {
     if (!user) return Alert.alert('No user selected');
@@ -52,86 +117,178 @@ export default function AddRun() {
     if (!groupId) return Alert.alert('Pick a group');
     if (!vehicleId) return Alert.alert('Pick a vehicle');
 
-    nav.navigate('Tracker', {
-      userId:       user.id,
+    navigation.navigate('Tracker', {
+      userId: user.id,
       trailId,
-      trailName:    name || trailheads.find(t=>t.id===trailId)?.name,
+      trailName: name || selectedTrail?.name,
       groupId,
-      categoryIds:  selCats,
+      categoryIds: selCats,
     });
   };
 
+  if (loading) {
+    return (
+      <View style={styles.center}>
+        <Text>Loading run wizard...</Text>
+      </View>
+    );
+  }
+
   return (
-    <ScrollView style={styles.container}>
-      <Text style={styles.label}>Optional Run Name</Text>
-      <TextInput
-        style={styles.input}
-        placeholder="Name (or leave blank)"
-        value={name} onChangeText={setName}
-      />
-
-      <Text style={styles.label}>Choose Trail</Text>
-      {trailheads.map(t => (
-        <TouchableOpacity
-          key={t.id}
-          style={[styles.item, trailId===t.id && styles.selected]}
-          onPress={()=>setTrailId(t.id)}
-        >
-          <Text>{t.name}</Text>
-        </TouchableOpacity>
-      ))}
-
-      <Text style={styles.label}>Choose Group</Text>
-      {groups.map(g => (
-        <TouchableOpacity
-          key={g.id}
-          style={[styles.item, groupId===g.id && styles.selected]}
-          onPress={()=>setGroupId(g.id)}
-        >
-          <Text>{g.name}</Text>
-        </TouchableOpacity>
-      ))}
-
-      <Text style={styles.label}>Tags (Categories)</Text>
-      <View style={styles.chipContainer}>
-        {categories.map(c => (
-          <TouchableOpacity
-            key={c.id}
-            style={[styles.chip, selCats.includes(c.id)&&styles.chipSel]}
-            onPress={()=>toggleCat(c.id)}
-          >
-            <Text style={selCats.includes(c.id)&&styles.chipTextSel}>{c.name}</Text>
-          </TouchableOpacity>
-        ))}
+    <View style={styles.container}>
+      <View style={styles.stepHeader}>
+        <Text style={styles.stepTitle}>Step {step} of {TOTAL_STEPS}</Text>
+        <Text style={styles.stepHint}>
+          {step === 1 && 'Choose trail'}
+          {step === 2 && 'Choose group and tags'}
+          {step === 3 && 'Choose vehicle'}
+          {step === 4 && 'Review and start'}
+        </Text>
       </View>
 
-      <Text style={styles.label}>Select Vehicle</Text>
-      {vehicles.map(v => (
-        <TouchableOpacity
-          key={v.id}
-          style={[styles.item, vehicleId===v.id && styles.selected]}
-          onPress={()=>setVehicleId(v.id)}
-        >
-          <Text>{`${v.make} ${v.model} (${v.year})`}</Text>
-        </TouchableOpacity>
-      ))}
+      <ScrollView style={styles.content}>
+        {step === 1 && (
+          <>
+            <Text style={styles.label}>Select Trail</Text>
+            {trailheads.map((t) => (
+              <TouchableOpacity
+                key={t.id}
+                style={[styles.card, trailId === t.id && styles.selected]}
+                onPress={() => setTrailId(t.id)}
+              >
+                <Text style={styles.cardTitle}>{t.name}</Text>
+                <Text style={styles.cardMeta}>
+                  {t.difficulty || 'Unknown'} • {new Date(t.timestamp || Date.now()).toLocaleDateString()}
+                </Text>
+                <View style={styles.thumbWrap}>
+                  <MapThumbSnapshot
+                    style={styles.thumb}
+                    region={regionFromRoute(t.route || [t.coords || null].filter(Boolean))}
+                    fitCoords={Array.isArray(t.route) ? t.route : []}
+                    cacheKey={`trail:${t.id}:${signatureOfficial}`}
+                  >
+                    {Array.isArray(t.route) && t.route.length > 1 ? (
+                      <Polyline
+                        coordinates={t.route.map((p) => ({ latitude: p.latitude, longitude: p.longitude }))}
+                        strokeWidth={3}
+                        strokeColor={officialColor}
+                      />
+                    ) : null}
+                  </MapThumbSnapshot>
+                </View>
+              </TouchableOpacity>
+            ))}
+          </>
+        )}
 
-      <Button title="Begin Run" onPress={begin} />
-    </ScrollView>
+        {step === 2 && (
+          <>
+            <Text style={styles.label}>Optional Run Name</Text>
+            <TextInput
+              style={styles.input}
+              placeholder={selectedTrail?.name || 'Run name'}
+              value={name}
+              onChangeText={setName}
+            />
+            <Text style={styles.label}>Group (required)</Text>
+            {groups.map((g) => (
+              <TouchableOpacity
+                key={g.id}
+                style={[styles.item, groupId === g.id && styles.selected]}
+                onPress={() => setGroupId(g.id)}
+              >
+                <Text>{g.name}</Text>
+              </TouchableOpacity>
+            ))}
+            <Text style={styles.label}>Tags (optional)</Text>
+            <View style={styles.chipContainer}>
+              {categories.map((c) => (
+                <TouchableOpacity
+                  key={c.id}
+                  style={[styles.chip, selCats.includes(c.id) && styles.chipSel]}
+                  onPress={() => toggleCat(c.id)}
+                >
+                  <Text style={selCats.includes(c.id) && styles.chipTextSel}>{c.name}</Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+          </>
+        )}
+
+        {step === 3 && (
+          <>
+            <Text style={styles.label}>Vehicle (required)</Text>
+            {vehicles.length === 0 ? (
+              <Text style={styles.empty}>No vehicles found for your profile. Add one in Profile first.</Text>
+            ) : (
+              vehicles.map((v) => (
+                <TouchableOpacity
+                  key={v.id}
+                  style={[styles.item, vehicleId === v.id && styles.selected]}
+                  onPress={() => setVehicleId(v.id)}
+                >
+                  <Text>{`${v.make} ${v.model} (${v.year})`}</Text>
+                </TouchableOpacity>
+              ))
+            )}
+          </>
+        )}
+
+        {step === 4 && (
+          <>
+            <Text style={styles.label}>Review</Text>
+            <View style={styles.reviewCard}>
+              <Text style={styles.reviewText}>Driver: {user?.name || 'Unknown'}</Text>
+              <Text style={styles.reviewText}>Trail: {selectedTrail?.name || 'Not selected'}</Text>
+              <Text style={styles.reviewText}>Group: {selectedGroup?.name || 'Not selected'}</Text>
+              <Text style={styles.reviewText}>Vehicle: {selectedVehicle ? `${selectedVehicle.make} ${selectedVehicle.model}` : 'Not selected'}</Text>
+              <Text style={styles.reviewText}>Tags: {selectedCategoryNames.length ? selectedCategoryNames.join(', ') : 'None'}</Text>
+            </View>
+            <Button title="Start Run" onPress={begin} />
+          </>
+        )}
+      </ScrollView>
+
+      <View style={styles.footer}>
+        <Button title="Back" onPress={() => setStep((s) => Math.max(1, s - 1))} disabled={step === 1} />
+        <Button
+          title={step === TOTAL_STEPS ? 'Ready' : 'Next'}
+          onPress={() => setStep((s) => Math.min(TOTAL_STEPS, s + 1))}
+          disabled={!canNext || step === TOTAL_STEPS}
+        />
+      </View>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container:{flex:1,padding:16},
-  label:    {fontWeight:'500',marginTop:16,marginBottom:8},
-  input:    {borderWidth:1,borderColor:'#ccc',borderRadius:4,padding:8},
-  item:     {padding:12,borderWidth:1,borderColor:'#ccc',borderRadius:4,marginBottom:8},
-  selected: {borderColor:'#007AFF',backgroundColor:'#E6F0FF'},
-  chipContainer:{flexDirection:'row',flexWrap:'wrap',marginBottom:16},
-  chip:     {
-    paddingHorizontal:12,paddingVertical:6,borderRadius:16,
-    backgroundColor:'#EEE',marginRight:8,marginBottom:8
+  container: { flex: 1, backgroundColor: '#fff' },
+  center: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+  stepHeader: { padding: 12, borderBottomWidth: 1, borderColor: '#e5e7eb' },
+  stepTitle: { fontWeight: '700', fontSize: 16 },
+  stepHint: { color: '#6b7280', marginTop: 2 },
+  content: { flex: 1, padding: 12 },
+  label: { fontWeight: '600', marginBottom: 8, marginTop: 10 },
+  input: { borderWidth: 1, borderColor: '#d1d5db', borderRadius: 6, padding: 10 },
+  card: { borderWidth: 1, borderColor: '#d1d5db', borderRadius: 8, padding: 10, marginBottom: 10 },
+  cardTitle: { fontWeight: '700' },
+  cardMeta: { color: '#6b7280', marginTop: 2, marginBottom: 6, fontSize: 12 },
+  thumbWrap: { height: 90, borderRadius: 8, overflow: 'hidden' },
+  thumb: { flex: 1 },
+  item: { padding: 12, borderWidth: 1, borderColor: '#d1d5db', borderRadius: 6, marginBottom: 8 },
+  selected: { borderColor: '#2563eb', backgroundColor: '#eff6ff' },
+  chipContainer: { flexDirection: 'row', flexWrap: 'wrap' },
+  chip: { paddingHorizontal: 10, paddingVertical: 6, borderRadius: 14, backgroundColor: '#eee', marginRight: 8, marginBottom: 8 },
+  chipSel: { backgroundColor: '#2563eb' },
+  chipTextSel: { color: '#fff' },
+  reviewCard: { backgroundColor: '#f8fafc', borderRadius: 8, padding: 10, marginBottom: 12 },
+  reviewText: { color: '#334155', marginBottom: 4 },
+  footer: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    padding: 12,
+    borderTopWidth: 1,
+    borderColor: '#e5e7eb',
   },
-  chipSel:  {backgroundColor:'#007AFF'},
-  chipTextSel:{color:'#FFF'}
+  empty: { color: '#6b7280' },
 });

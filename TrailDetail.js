@@ -151,12 +151,9 @@ export default function TrailDetail({ route, navigation }) {
           <Button
             title="Start Run"
             onPress={() =>
-              navigation.navigate('Tracker', {
+              navigation.navigate('AddRun', {
                 trailId,
                 trailName: trail.name,
-                startCoords,
-                endCoords: endCoords || null,
-                officialRoute: officialRoute || [],
               })
             }
           />

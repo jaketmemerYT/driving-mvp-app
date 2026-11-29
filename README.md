@@ -102,14 +102,22 @@ See [ARCHITECTURE.md](./ARCHITECTURE.md) for Mermaid diagrams of the device, Exp
 - **RunList**:  
   - Filter by groups/categories.
   - **Thumbnail map** shows official route + run colored by deviation.
+  - Shows driver profile name and high-value run metadata.
+  - Shows creator-only metric chips (for run owner profile) such as top speed and peak signal.
   - Shows RF certification badges (when present) from API route certification records.
   - Re-snapshots when `signatureRunThumb` changes.
 - **RunDetail**:  
   - Read-only map of the run vs. official route; honors Preferences colors.
+  - Shows top-level run metadata (driver, duration, distance, speeds, timestamp).
+  - Keeps creator-focused deeper insights visible to the run owner profile.
   - Displays route certification status, detector, and headline metrics.
   - Displays waypoint signal coverage and separate trail-drift outcome.
 - **AddRun**:  
-  - Choose trail, group, vehicle, categories → launches **Tracker**.
+  - Guided wizard flow:
+    1) pick trail (with map thumbnail/date clues),
+    2) choose group/tags/name,
+    3) choose vehicle,
+    4) review and start.
 
 ### Tracker
 - Live recorder:

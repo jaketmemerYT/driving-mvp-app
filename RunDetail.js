@@ -1,5 +1,5 @@
 // RunDetail.js
-import React, { useEffect, useLayoutEffect, useMemo, useRef, useState, useCallback } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState, useCallback, useContext } from 'react';
 import { View, ActivityIndicator, StyleSheet, Text } from 'react-native';
 import { Marker, Polyline } from 'react-native-maps';
 import axios from 'axios';
@@ -7,12 +7,15 @@ import MapBase from './MapBase';
 import { API_BASE } from './config';
 import { useRouteColors } from './useRouteColors';
 import { buildDeviationSegments } from './geoUtils';
+import { UserContext } from './UserContext';
 
 export default function RunDetail({ route, navigation }) {
+  const { user } = useContext(UserContext);
   const { liveColor, warn1Color, warn2Color, warningThreshold1, warningThreshold2, officialColor } = useRouteColors();
-  const { run, trailName, certification: initialCertification, signalAnalysis: initialSignalAnalysis } = route.params || {};
+  const { run, trailName, ownerName: initialOwnerName, certification: initialCertification, signalAnalysis: initialSignalAnalysis } = route.params || {};
 
   const [trail, setTrail] = useState(null);
+  const [ownerName, setOwnerName] = useState(initialOwnerName || null);
   const [certification, setCertification] = useState(initialCertification || null);
   const [signalAnalysis, setSignalAnalysis] = useState(initialSignalAnalysis || null);
   const [loading, setLoading] = useState(true);
@@ -43,6 +46,24 @@ export default function RunDetail({ route, navigation }) {
     })();
     return () => { active = false; };
   }, [run?.trailId]);
+
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      if (!run?.userId || initialOwnerName) return;
+      try {
+        const res = await axios.get(`${API_BASE}/api/users`);
+        if (!active) return;
+        const found = (res.data || []).find((u) => u.id === run.userId);
+        setOwnerName(found?.name || found?.email || null);
+      } catch (e) {
+        console.warn('RunDetail owner fetch error:', e?.message || e);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [initialOwnerName, run?.userId]);
 
   useEffect(() => {
     let active = true;
@@ -129,8 +150,29 @@ export default function RunDetail({ route, navigation }) {
     ? { latitude: run.coords[0].latitude, longitude: run.coords[0].longitude, latitudeDelta: 0.02, longitudeDelta: 0.02 }
     : { latitude: 37.7749, longitude: -122.4194, latitudeDelta: 0.2, longitudeDelta: 0.2 };
 
+  const isOwner = user?.id === run?.userId;
+  const peakSignalScore =
+    Array.isArray(signalAnalysis?.observations) && signalAnalysis.observations.length
+      ? Math.max(
+          ...signalAnalysis.observations.map((o) =>
+            Number.isFinite(Number(o.signalScore)) ? Number(o.signalScore) : 0
+          )
+        )
+      : null;
+
   return (
     <View style={styles.container}>
+      <View style={styles.certPanel}>
+        <Text style={styles.certTitle}>Run Metadata</Text>
+        <Text style={styles.certMeta}>Driver: {ownerName || 'Unknown'}</Text>
+        <Text style={styles.certMeta}>
+          Duration: {Math.round(run?.duration || 0)}s • Distance: {Number((run?.distance || 0) / 1000).toFixed(2)} km
+        </Text>
+        <Text style={styles.certMeta}>
+          Avg speed: {Number(run?.avgSpeed || 0).toFixed(1)} m/s • Top speed: {Number(run?.maxSpeed || 0).toFixed(1)} m/s
+        </Text>
+        <Text style={styles.certMeta}>Recorded: {new Date(run?.timestamp || Date.now()).toLocaleString()}</Text>
+      </View>
       {certification?.status ? (
         <View style={styles.certPanel}>
           <Text style={styles.certTitle}>{certification.badge || 'RF Certification'}</Text>
@@ -167,6 +209,22 @@ export default function RunDetail({ route, navigation }) {
           {run?.maxDeviationM != null ? `${Math.round(run.maxDeviationM)}m` : 'n/a'}
         </Text>
       </View>
+      {isOwner ? (
+        <View style={styles.certPanel}>
+          <Text style={styles.certTitle}>Creator-Only Insights</Text>
+          <Text style={styles.certMeta}>
+            Peak signal strength: {peakSignalScore == null ? 'n/a' : `${Math.round(peakSignalScore * 100)}%`}
+          </Text>
+          <Text style={styles.certMeta}>
+            Waypoint spacing: {signalAnalysis?.waypointSummary?.spacingFt != null
+              ? `${Math.round(signalAnalysis.waypointSummary.spacingFt)} ft`
+              : 'n/a'}
+          </Text>
+          <Text style={styles.certMeta}>
+            Route points: {Array.isArray(run?.coords) ? run.coords.length : 0}
+          </Text>
+        </View>
+      ) : null}
       <MapBase ref={mapRef} style={styles.map} initialRegion={initialRegion} onLayout={onMapLayout}>
         {startCoords && <Marker coordinate={{ latitude: startCoords.latitude, longitude: startCoords.longitude }} title="Start" />}
         {endCoords &&   <Marker coordinate={{ latitude: endCoords.latitude,   longitude: endCoords.longitude }} title="End"   pinColor="green" />}

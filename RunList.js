@@ -1,5 +1,5 @@
 // RunList.js
-import React, { useState, useLayoutEffect, useCallback, memo } from 'react';
+import React, { useState, useLayoutEffect, useCallback, memo, useContext } from 'react';
 import {
   View,
   Text,
@@ -18,6 +18,7 @@ import { API_BASE } from './config';
 import { useRouteColors } from './useRouteColors';
 import { buildDeviationSegments } from './geoUtils';
 import MapThumbSnapshot from './MapThumbSnapshot';
+import { UserContext } from './UserContext';
 
 const MAX_RUN_PTS = 300;
 const MAX_OFFICIAL_PTS = 200;
@@ -71,6 +72,8 @@ const RunRow = memo(function RunRow({
   official,
   tCats,
   categories,
+  ownerName,
+  isOwner,
   certification,
   signalAnalysis,
   colors,   // {liveColor, officialColor, warn1Color, warn2Color, warningThreshold1, warningThreshold2}
@@ -109,6 +112,7 @@ const RunRow = memo(function RunRow({
   return (
     <TouchableOpacity style={styles.item} onPress={onPress} activeOpacity={0.85}>
       <Text style={styles.title}>{trailName}</Text>
+      <Text style={styles.subtitle}>Driver: {ownerName || 'Unknown'}</Text>
 
       <View style={styles.badgesRow}>
         {tCats.map((cid) => (
@@ -147,6 +151,21 @@ const RunRow = memo(function RunRow({
           >
             Waypoint signal: {Math.round((signalAnalysis.waypointSummary.coverageRate || 0) * 100)}%
             {' '}({signalAnalysis.waypointSummary.reachedWaypoints || 0}/{signalAnalysis.waypointSummary.totalWaypoints || 0})
+          </Text>
+        </View>
+      ) : null}
+      {isOwner ? (
+        <View style={styles.metaRow}>
+          <Text style={styles.metaChip}>Top speed: {Number(item.maxSpeed || 0).toFixed(1)} m/s</Text>
+          <Text style={styles.metaChip}>
+            Peak signal:{' '}
+            {Array.isArray(signalAnalysis?.observations) && signalAnalysis.observations.length
+              ? `${Math.round(
+                  Math.max(...signalAnalysis.observations.map((o) =>
+                    Number.isFinite(Number(o.signalScore)) ? Number(o.signalScore) : 0
+                  )) * 100
+                )}%`
+              : 'n/a'}
           </Text>
         </View>
       ) : null}
@@ -189,6 +208,7 @@ const RunRow = memo(function RunRow({
 });
 
 export default function RunList({ navigation }) {
+  const { user } = useContext(UserContext);
   const {
     liveColor,
     officialColor,
@@ -218,6 +238,7 @@ export default function RunList({ navigation }) {
   const [filterCatIds, setFilterCatIds] = useState([]);
   const [certificationsByRouteId, setCertificationsByRouteId] = useState({});
   const [signalAnalysesByRouteId, setSignalAnalysesByRouteId] = useState({});
+  const [userNamesById, setUserNamesById] = useState({});
 
   useLayoutEffect(() => {
     navigation.setOptions({
@@ -231,11 +252,12 @@ export default function RunList({ navigation }) {
       let cancelled = false;
       const loadAll = async () => {
         try {
-          const [rRes, tRes, cRes, gRes] = await Promise.all([
+          const [rRes, tRes, cRes, gRes, uRes] = await Promise.all([
             axios.get(`${API_BASE}/api/routes`),
             axios.get(`${API_BASE}/api/trailheads`),
             axios.get(`${API_BASE}/api/categories`),
             axios.get(`${API_BASE}/api/groups`),
+            axios.get(`${API_BASE}/api/users`),
           ]);
           if (cancelled) return;
 
@@ -271,6 +293,12 @@ export default function RunList({ navigation }) {
             setCertificationsByRouteId({});
             setSignalAnalysesByRouteId({});
           }
+
+          const names = {};
+          (uRes.data || []).forEach((u) => {
+            if (u?.id) names[u.id] = u.name || u.email || 'Unknown';
+          });
+          if (!cancelled) setUserNamesById(names);
 
           const tNameMap = {};
           const tRouteMap = {};
@@ -386,6 +414,8 @@ export default function RunList({ navigation }) {
                 official={official}
                 tCats={tCats}
                 categories={categories}
+                ownerName={userNamesById[item.userId]}
+                isOwner={user?.id === item.userId}
                 certification={certificationsByRouteId[item.id]}
                 signalAnalysis={signalAnalysesByRouteId[item.id]}
                 colors={colors}
@@ -394,6 +424,7 @@ export default function RunList({ navigation }) {
                   navigation.navigate('RunDetail', {
                     run: item,
                     trailName,
+                    ownerName: userNamesById[item.userId] || null,
                     certification: certificationsByRouteId[item.id] || null,
                     signalAnalysis: signalAnalysesByRouteId[item.id] || null,
                   })
@@ -439,6 +470,17 @@ const styles = StyleSheet.create({
   subtitle: { color: '#666' },
   certWrap: { marginTop: 6 },
   certText: { fontSize: 12, fontWeight: '700' },
+  metaRow: { flexDirection: 'row', flexWrap: 'wrap', marginTop: 6 },
+  metaChip: {
+    fontSize: 11,
+    color: '#334155',
+    backgroundColor: '#e2e8f0',
+    marginRight: 6,
+    marginBottom: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 10,
+  },
   certPass: { color: '#177245' },
   certReview: { color: '#8a5b00' },
   certFail: { color: '#9f1f1f' },
