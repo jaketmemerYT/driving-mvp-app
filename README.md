@@ -90,7 +90,8 @@ See [ARCHITECTURE.md](./ARCHITECTURE.md) for Mermaid diagrams of the device, Exp
   - Thumbnail re-snapshots when `signatureOfficial` changes.
 - **TrailDetail**:  
   - Read-only map; fits to official polyline + markers.
-  - Start Run (navigates to Tracker via AddRun flow if required).
+  - Functional **Navigate to Trailhead** button opens external navigation to trailhead coordinates.
+  - Shows live distance-to-trailhead status and only enables Start Run after arrival radius is met.
 - **AddTrail**:  
   - Requires choosing a target endpoint on map.
   - Supports optional manual waypoints before save.
@@ -118,6 +119,7 @@ See [ARCHITECTURE.md](./ARCHITECTURE.md) for Mermaid diagrams of the device, Exp
     2) choose group/tags/name,
     3) choose vehicle,
     4) review and start.
+  - Trailhead presence is enforced before run start; Start Run remains disabled until device is within trailhead radius.
 
 ### Tracker
 - Live recorder:

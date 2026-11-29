@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useContext, useLayoutEffect, useMemo } from 'react';
+import React, { useState, useEffect, useContext, useLayoutEffect, useMemo, useRef, useCallback } from 'react';
 import {
   View,
   Text,
@@ -10,13 +10,17 @@ import {
   ScrollView,
 } from 'react-native';
 import { Polyline } from 'react-native-maps';
+import * as Location from 'expo-location';
 import axios from 'axios';
 import { UserContext } from './UserContext';
 import { API_BASE } from './config';
 import MapThumbSnapshot from './MapThumbSnapshot';
 import { useRouteColors } from './useRouteColors';
+import { haversineMeters } from './waypointUtils';
+import { openExternalMapToCoordinate } from './navigationUtils';
 
 const TOTAL_STEPS = 4;
+const TRAILHEAD_ARRIVAL_RADIUS_M = 20;
 
 function regionFromRoute(route = []) {
   const pts = route.filter((p) => p && typeof p.latitude === 'number' && typeof p.longitude === 'number');
@@ -57,6 +61,10 @@ export default function AddRun({ route, navigation }) {
   const [groupId, setGroupId] = useState(null);
   const [selCats, setSelCats] = useState([]);
   const [vehicleId, setVehicleId] = useState(null);
+  const [trailheadDistanceM, setTrailheadDistanceM] = useState(null);
+  const [trailheadArrived, setTrailheadArrived] = useState(false);
+  const [locationStatus, setLocationStatus] = useState('unknown');
+  const trailheadWatchRef = useRef(null);
 
   useLayoutEffect(() => {
     navigation.setOptions({ title: 'New Run Wizard' });
@@ -105,6 +113,72 @@ export default function AddRun({ route, navigation }) {
     [categories, selCats]
   );
 
+  const selectedTrailCoords = selectedTrail?.coords || null;
+
+  useEffect(() => {
+    let active = true;
+
+    const clearTrailheadWatch = () => {
+      try {
+        trailheadWatchRef.current?.remove?.();
+      } catch {}
+      trailheadWatchRef.current = null;
+    };
+
+    const onLocation = (loc) => {
+      if (!active || !selectedTrailCoords) return;
+      const d = haversineMeters(loc.coords, selectedTrailCoords);
+      if (!Number.isFinite(d)) return;
+      setTrailheadDistanceM(d);
+      setTrailheadArrived(d <= TRAILHEAD_ARRIVAL_RADIUS_M);
+    };
+
+    if (!selectedTrailCoords) {
+      setTrailheadDistanceM(null);
+      setTrailheadArrived(false);
+      setLocationStatus('unknown');
+      clearTrailheadWatch();
+      return () => clearTrailheadWatch();
+    }
+
+    (async () => {
+      const { status } = await Location.requestForegroundPermissionsAsync();
+      if (!active) return;
+      setLocationStatus(status);
+      if (status !== 'granted') {
+        clearTrailheadWatch();
+        return;
+      }
+      try {
+        const initial = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
+        onLocation(initial);
+      } catch {}
+      clearTrailheadWatch();
+      trailheadWatchRef.current = await Location.watchPositionAsync(
+        { accuracy: Location.Accuracy.Balanced, distanceInterval: 5, timeInterval: 5000 },
+        onLocation
+      );
+    })();
+
+    return () => {
+      active = false;
+      clearTrailheadWatch();
+    };
+  }, [selectedTrailCoords?.latitude, selectedTrailCoords?.longitude]);
+
+  const handleNavigateToTrailhead = useCallback(async () => {
+    try {
+      if (!selectedTrailCoords) return;
+      await openExternalMapToCoordinate(
+        selectedTrailCoords.latitude,
+        selectedTrailCoords.longitude,
+        `${selectedTrail?.name || 'Trail'} trailhead`
+      );
+    } catch (err) {
+      Alert.alert('Navigation unavailable', err?.message || 'Could not open external maps.');
+    }
+  }, [selectedTrail?.name, selectedTrailCoords]);
+
   const canNext =
     (step === 1 && !!trailId) ||
     (step === 2 && !!groupId) ||
@@ -116,6 +190,7 @@ export default function AddRun({ route, navigation }) {
     if (!trailId) return Alert.alert('Pick a trail');
     if (!groupId) return Alert.alert('Pick a group');
     if (!vehicleId) return Alert.alert('Pick a vehicle');
+    if (!trailheadArrived) return Alert.alert('Trailhead required', `You must be within ${TRAILHEAD_ARRIVAL_RADIUS_M}m of the trailhead to start this run.`);
 
     navigation.navigate('Tracker', {
       userId: user.id,
@@ -123,6 +198,7 @@ export default function AddRun({ route, navigation }) {
       trailName: name || selectedTrail?.name,
       groupId,
       categoryIds: selCats,
+      vehicleId,
     });
   };
 
@@ -178,6 +254,18 @@ export default function AddRun({ route, navigation }) {
                 </View>
               </TouchableOpacity>
             ))}
+            {selectedTrail ? (
+              <View style={styles.reviewCard}>
+                <Text style={styles.reviewText}>
+                  {locationStatus !== 'granted'
+                    ? 'Location permission is required to verify trailhead arrival.'
+                    : trailheadDistanceM == null
+                    ? 'Checking distance to trailhead…'
+                    : `Distance to trailhead: ${Math.max(0, Math.round(trailheadDistanceM))}m (must be within ${TRAILHEAD_ARRIVAL_RADIUS_M}m)`}
+                </Text>
+                <Button title="Navigate to Trailhead" onPress={handleNavigateToTrailhead} />
+              </View>
+            ) : null}
           </>
         )}
 
@@ -243,8 +331,26 @@ export default function AddRun({ route, navigation }) {
               <Text style={styles.reviewText}>Group: {selectedGroup?.name || 'Not selected'}</Text>
               <Text style={styles.reviewText}>Vehicle: {selectedVehicle ? `${selectedVehicle.make} ${selectedVehicle.model}` : 'Not selected'}</Text>
               <Text style={styles.reviewText}>Tags: {selectedCategoryNames.length ? selectedCategoryNames.join(', ') : 'None'}</Text>
+              <Text style={styles.reviewText}>
+                Trailhead: {!selectedTrail ? 'Not selected' : locationStatus !== 'granted'
+                  ? 'Location permission required'
+                  : trailheadDistanceM == null
+                  ? 'Checking distance...'
+                  : trailheadArrived
+                  ? `Arrived (${Math.round(trailheadDistanceM)}m away)`
+                  : `Not arrived (${Math.round(trailheadDistanceM)}m away; need <= ${TRAILHEAD_ARRIVAL_RADIUS_M}m)`}
+              </Text>
             </View>
-            <Button title="Start Run" onPress={begin} />
+            <Button
+              title={trailheadArrived ? 'Start Run' : 'Start Run (reach trailhead first)'}
+              onPress={begin}
+              disabled={!trailheadArrived}
+            />
+            {!trailheadArrived ? (
+              <View style={styles.trailheadActionWrap}>
+                <Button title="Navigate to Trailhead" onPress={handleNavigateToTrailhead} />
+              </View>
+            ) : null}
           </>
         )}
       </ScrollView>
@@ -283,6 +389,7 @@ const styles = StyleSheet.create({
   chipTextSel: { color: '#fff' },
   reviewCard: { backgroundColor: '#f8fafc', borderRadius: 8, padding: 10, marginBottom: 12 },
   reviewText: { color: '#334155', marginBottom: 4 },
+  trailheadActionWrap: { marginTop: 8 },
   footer: {
     flexDirection: 'row',
     justifyContent: 'space-between',

@@ -7,6 +7,9 @@ import axios from 'axios';
 import MapBase from './MapBase';
 import { API_BASE } from './config';
 import { useRouteColors } from './useRouteColors';
+import { openExternalMapToCoordinate } from './navigationUtils';
+
+const TRAILHEAD_ARRIVAL_RADIUS_M = 20;
 
 // Haversine (meters)
 function distanceMeters(a, b) {
@@ -29,6 +32,7 @@ export default function TrailDetail({ route, navigation }) {
   const [trail, setTrail] = useState(null);
   const [loading, setLoading] = useState(true);
   const [arrived, setArrived] = useState(false);
+  const [distanceToTrailheadM, setDistanceToTrailheadM] = useState(null);
   const watcher = useRef(null);
   const mapRef = useRef(null);
 
@@ -64,7 +68,8 @@ export default function TrailDetail({ route, navigation }) {
         (loc) => {
           if (!mounted) return;
           const d = distanceMeters(loc.coords, trail.coords);
-          if (d <= 6) {
+          setDistanceToTrailheadM(d);
+          if (d <= TRAILHEAD_ARRIVAL_RADIUS_M) {
             try { watcher.current?.remove?.(); } catch {}
             watcher.current = null;
             setArrived(true);
@@ -110,6 +115,15 @@ export default function TrailDetail({ route, navigation }) {
     });
   }, [allFitCoords]);
 
+  const handleNavigateToTrailhead = useCallback(async () => {
+    try {
+      if (!trail?.coords) return;
+      await openExternalMapToCoordinate(trail.coords.latitude, trail.coords.longitude, `${trail.name || 'Trail'} trailhead`);
+    } catch (err) {
+      Alert.alert('Navigation unavailable', err?.message || 'Could not open external maps.');
+    }
+  }, [trail?.coords, trail?.name]);
+
   if (loading || !trail?.coords) {
     return (
       <View style={styles.center}>
@@ -146,7 +160,7 @@ export default function TrailDetail({ route, navigation }) {
 
       <View style={styles.footer}>
         {!arrived ? (
-          <Button title="Navigate to Trailhead" onPress={() => { /* optional deeplink */ }} />
+          <Button title="Navigate to Trailhead" onPress={handleNavigateToTrailhead} />
         ) : (
           <Button
             title="Start Run"
@@ -161,6 +175,13 @@ export default function TrailDetail({ route, navigation }) {
         <Text style={styles.meta}>
           {officialRoute.length} points • Difficulty: {trail.difficulty || 'Unknown'}
         </Text>
+        {!arrived ? (
+          <Text style={styles.meta}>
+            {distanceToTrailheadM == null
+              ? 'Checking trailhead proximity…'
+              : `Distance to trailhead: ${Math.max(0, Math.round(distanceToTrailheadM))}m (must be within ${TRAILHEAD_ARRIVAL_RADIUS_M}m)`}
+          </Text>
+        ) : null}
       </View>
     </View>
   );

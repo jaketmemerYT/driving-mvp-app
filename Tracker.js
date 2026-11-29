@@ -64,6 +64,8 @@ export default function Tracker({ route, navigation }) {
     trailName,
     startCoords: startFromDetail, // optional
     endCoords: endFromDetail,     // optional
+    vehicleId: preselectedVehicleId, // optional
+    groupId: preselectedGroupId, // optional
   } = route.params;
 
   const [trail, setTrail] = useState(null); // fetch ensures we have official route
@@ -119,7 +121,11 @@ export default function Tracker({ route, navigation }) {
           const v = await axios.get(`${API_BASE}/api/vehicles?userId=${user.id}`);
           if (!active) return;
           setVehicles(v.data);
-          if (v.data.length === 1) setSelectedVehicleId(v.data[0].id);
+          if (preselectedVehicleId) {
+            setSelectedVehicleId(preselectedVehicleId);
+          } else if (v.data.length === 1) {
+            setSelectedVehicleId(v.data[0].id);
+          }
         } else {
           setVehicles([]);
         }
@@ -154,7 +160,7 @@ export default function Tracker({ route, navigation }) {
       unsubscribe();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [navigation, trailId, user?.id]);
+  }, [navigation, preselectedVehicleId, trailId, user?.id]);
 
   // --- header start/stop ---
   useLayoutEffect(() => {
@@ -347,7 +353,7 @@ export default function Tracker({ route, navigation }) {
         maxDeviationM: maxDeviationRef.current || 0,
         vehicleId: selectedVehicleId,
         userId: user.id,
-        groupId: null,
+        groupId: preselectedGroupId || null,
       };
       const res = await axios.post(`${API_BASE}/api/routes`, payload);
 
