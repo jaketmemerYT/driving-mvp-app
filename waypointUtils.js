@@ -1,4 +1,5 @@
 const FT_TO_M = 0.3048;
+const M_TO_FT = 1 / FT_TO_M;
 
 function toRad(d) {
   return (d * Math.PI) / 180;
@@ -31,10 +32,29 @@ export function statusFromSignalScore(score) {
   return 'weak';
 }
 
+export function routeDistanceMeters(routePoints) {
+  const pts = Array.isArray(routePoints) ? routePoints : [];
+  if (pts.length < 2) return 0;
+  let total = 0;
+  for (let i = 1; i < pts.length; i++) {
+    total += haversineMeters(pts[i - 1], pts[i]);
+  }
+  return total;
+}
+
+export function adaptiveWaypointSpacingFt(routePoints) {
+  const distM = routeDistanceMeters(routePoints);
+  if (!Number.isFinite(distM) || distM <= 0) return 500;
+  const targetWaypointCount = Math.max(4, Math.min(18, Math.round(distM / 450)));
+  const spacingM = Math.max(90, Math.min(450, distM / targetWaypointCount));
+  return Math.round(spacingM * M_TO_FT);
+}
+
 export function buildWaypointsFromRoute(routePoints, spacingFt = 500) {
   const pts = Array.isArray(routePoints) ? routePoints : [];
   if (pts.length < 2) return [];
-  const spacingM = Number(spacingFt) * FT_TO_M;
+  const resolvedSpacingFt = spacingFt == null ? adaptiveWaypointSpacingFt(pts) : Number(spacingFt);
+  const spacingM = resolvedSpacingFt * FT_TO_M;
   if (!Number.isFinite(spacingM) || spacingM <= 0) return [];
 
   const waypoints = [];
@@ -67,7 +87,30 @@ export function buildWaypointsFromRoute(routePoints, spacingFt = 500) {
     }
     last = curr;
   }
+  const end = pts[pts.length - 1];
+  const lastWp = waypoints[waypoints.length - 1];
+  if (!lastWp || haversineMeters(lastWp, end) > 20) {
+    waypoints.push({
+      id: `wp_${waypoints.length}`,
+      latitude: end.latitude,
+      longitude: end.longitude,
+      index: pts.length - 1,
+      distanceFromStartM: total,
+    });
+  }
   return waypoints;
+}
+
+export function mergeWaypoints(primary = [], secondary = [], minDistanceM = 45) {
+  const out = [];
+  const addUnique = (wp) => {
+    if (!wp || wp.latitude == null || wp.longitude == null) return;
+    const exists = out.some((x) => haversineMeters(x, wp) <= minDistanceM);
+    if (!exists) out.push({ ...wp, id: wp.id || `wp_${out.length}` });
+  };
+  (primary || []).forEach(addUnique);
+  (secondary || []).forEach(addUnique);
+  return out.map((wp, idx) => ({ ...wp, id: `wp_${idx}` }));
 }
 
 export function summarizeWaypoints(waypoints, states = []) {

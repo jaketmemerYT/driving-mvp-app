@@ -20,8 +20,10 @@ import { API_BASE } from './config';
 import { UserContext } from './UserContext';
 import { useRouteColors } from './useRouteColors';
 import {
+  adaptiveWaypointSpacingFt,
   buildWaypointsFromRoute,
   haversineMeters,
+  mergeWaypoints,
   signalScoreFromAccuracy,
   statusFromSignalScore,
   summarizeWaypoints,
@@ -101,6 +103,7 @@ export default function Tracker({ route, navigation }) {
   const criticalDriftConsecutiveRef = useRef(0);
   const maxDeviationRef = useRef(0);
   const driftFailedRef = useRef(false);
+  const waypointSpacingRef = useRef(WAYPOINT_SPACING_FT);
 
   // --- load trail & vehicles on focus ---
   useEffect(() => {
@@ -126,7 +129,13 @@ export default function Tracker({ route, navigation }) {
           setRegion({ ...start, latitudeDelta: 0.01, longitudeDelta: 0.01 });
         }
 
-        const generatedWaypoints = buildWaypointsFromRoute(t.data.route || [], WAYPOINT_SPACING_FT);
+        const routeForWaypoints = Array.isArray(t.data.route) ? t.data.route : [];
+        const manualWaypoints = Array.isArray(t.data.waypoints) ? t.data.waypoints : [];
+        const adaptiveSpacingFt = adaptiveWaypointSpacingFt(routeForWaypoints);
+        const resolvedSpacingFt = adaptiveSpacingFt || WAYPOINT_SPACING_FT;
+        waypointSpacingRef.current = resolvedSpacingFt;
+        const adaptiveWaypoints = buildWaypointsFromRoute(routeForWaypoints, resolvedSpacingFt);
+        const generatedWaypoints = mergeWaypoints(manualWaypoints, adaptiveWaypoints, 50);
         const defaultStates = generatedWaypoints.map((w) => ({ id: w.id, state: 'pending' }));
         waypointsRef.current = generatedWaypoints;
         waypointStatesRef.current = defaultStates;
@@ -356,7 +365,7 @@ export default function Tracker({ route, navigation }) {
           status: waypointStatus,
           waypointSummary: {
             ...summary,
-            spacingFt: WAYPOINT_SPACING_FT,
+            spacingFt: waypointSpacingRef.current,
             hitRadiusM: WAYPOINT_HIT_RADIUS_M,
             minSignalScore: WAYPOINT_MIN_SIGNAL_SCORE,
           },
@@ -376,7 +385,7 @@ export default function Tracker({ route, navigation }) {
           status: waypointStatus,
           waypointSummary: {
             ...summary,
-            spacingFt: WAYPOINT_SPACING_FT,
+            spacingFt: waypointSpacingRef.current,
             hitRadiusM: WAYPOINT_HIT_RADIUS_M,
             minSignalScore: WAYPOINT_MIN_SIGNAL_SCORE,
           },

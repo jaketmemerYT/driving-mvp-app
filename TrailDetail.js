@@ -118,13 +118,22 @@ export default function TrailDetail({ route, navigation }) {
     );
   }
 
-  const { coords: startCoords, endCoords, route: officialRoute = [] } = trail;
+  const { coords: startCoords, endCoords, waypoints = [], route: officialRoute = [] } = trail;
 
   return (
     <View style={styles.container}>
       <MapBase ref={mapRef} style={styles.map} initialRegion={initialRegion} onLayout={onMapLayout}>
         <Marker coordinate={startCoords} title={trail.name} />
         {endCoords && <Marker coordinate={endCoords} title="Trail End" pinColor="green" />}
+        {Array.isArray(waypoints) &&
+          waypoints.map((wp, idx) => (
+            <Marker
+              key={`trail-wp-${idx}`}
+              coordinate={{ latitude: wp.latitude, longitude: wp.longitude }}
+              title={wp.label || `Waypoint ${idx + 1}`}
+              pinColor="#a855f7"
+            />
+          ))}
 
         {officialRoute.length > 1 && (
           <Polyline

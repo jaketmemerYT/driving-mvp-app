@@ -36,7 +36,7 @@ A React Native (Expo SDK 58) MVP for authoring trails, recording runs, and compa
 ## Core Concepts
 
 - **Trail (official route)**  
-  Authored once via **AddTrail** (or future editor). Stored as `coords` (start), optional `endCoords`, and `route` polyline. Rendered in *Official Route Color*.
+  Authored once via **AddTrail** (or future editor). Stored as `coords` (start), required `endCoords` (target endpoint), optional manual `waypoints`, and `route` polyline. Rendered in *Official Route Color*.
 
 - **Run (user attempt)**  
   Recorded via **Tracker** launched from **AddRun**. Run’s live polyline is colored based on deviation from the official route:
@@ -46,7 +46,7 @@ A React Native (Expo SDK 58) MVP for authoring trails, recording runs, and compa
   - sustained critical drift is marked as a trail-drift failure for the run
 
 - **Waypoint signal subsystem (separate from drift)**  
-  Tracker computes route waypoints (default 500 ft spacing) and monitors per-sample GPS signal quality score from location accuracy.  
+  Tracker computes route waypoints with adaptive spacing based on route distance (plus any manual trail waypoints) and monitors per-sample GPS signal quality score from location accuracy.  
   Waypoint hit/miss coverage is recorded separately and surfaced in run list/detail cards.
 
 - **Preferences** (per active user)  
@@ -92,7 +92,10 @@ See [ARCHITECTURE.md](./ARCHITECTURE.md) for Mermaid diagrams of the device, Exp
   - Read-only map; fits to official polyline + markers.
   - Start Run (navigates to Tracker via AddRun flow if required).
 - **AddTrail**:  
-  - Records an official route (no deviation logic here).
+  - Requires choosing a target endpoint on map.
+  - Supports optional manual waypoints before save.
+  - Can record route live or save a waypoint-defined route.
+  - Creates an initial seeded run at trail creation time (vehicle required), so each new trail starts with a baseline run.
   - Drawn using **Official Route Color** for visual consistency.
 
 ### Runs
