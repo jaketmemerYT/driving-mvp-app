@@ -135,6 +135,11 @@ See [ARCHITECTURE.md](./ARCHITECTURE.md) for Mermaid diagrams of the device, Exp
 
 ### Groups / Categories
 - Simple CRUD lists with add screens, used for filtering and labeling.
+- Group detail now includes a **Weekly Group Challenge** module:
+  - challenge trail chips based on recent group activity,
+  - weekly standings (best clean run per member),
+  - personal target card (beat your PB by ~2%),
+  - quick launch into New Run with trail + group preselected.
 
 ### Profile
 - **ProfileHome**: Entry to Contact, My Vehicles, Preferences, Switch Profile.

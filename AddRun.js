@@ -55,6 +55,7 @@ export default function AddRun({ route, navigation }) {
   const { user } = useContext(UserContext);
   const { officialColor, signatureOfficial } = useRouteColors();
   const preselectedTrailId = route?.params?.trailId || null;
+  const preselectedGroupId = route?.params?.groupId || route?.params?.initialGroupId || null;
 
   const [step, setStep] = useState(1);
   const [loading, setLoading] = useState(true);
@@ -96,7 +97,10 @@ export default function AddRun({ route, navigation }) {
         setGroups(Array.isArray(gRes.data) ? gRes.data : []);
         setCategories(Array.isArray(cRes.data) ? cRes.data : []);
         setVehicles(Array.isArray(vRes.data) ? vRes.data : []);
-        if (!groupId && Array.isArray(gRes.data) && gRes.data.length) setGroupId(gRes.data[0].id);
+        if (!groupId && Array.isArray(gRes.data) && gRes.data.length) {
+          const hasPreselected = preselectedGroupId && gRes.data.some((g) => g.id === preselectedGroupId);
+          setGroupId(hasPreselected ? preselectedGroupId : gRes.data[0].id);
+        }
         if (!vehicleId && Array.isArray(vRes.data) && vRes.data.length === 1) setVehicleId(vRes.data[0].id);
       } catch (e) {
         console.error('AddRun load failed:', e);
@@ -108,7 +112,7 @@ export default function AddRun({ route, navigation }) {
     return () => {
       active = false;
     };
-  }, [groupId, trailId, user?.id, vehicleId]);
+  }, [groupId, preselectedGroupId, trailId, user?.id, vehicleId]);
 
   const toggleCat = (id) => {
     setSelCats((s) => (s.includes(id) ? s.filter((x) => x !== id) : [...s, id]));
