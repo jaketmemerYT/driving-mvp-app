@@ -1,6 +1,6 @@
 // RunDetail.js
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState, useCallback } from 'react';
-import { View, ActivityIndicator, StyleSheet } from 'react-native';
+import { View, ActivityIndicator, StyleSheet, Text } from 'react-native';
 import { Marker, Polyline } from 'react-native-maps';
 import axios from 'axios';
 import MapBase from './MapBase';
@@ -10,9 +10,10 @@ import { buildDeviationSegments } from './geoUtils';
 
 export default function RunDetail({ route, navigation }) {
   const { liveColor, warn1Color, warn2Color, warningThreshold1, warningThreshold2, officialColor } = useRouteColors();
-  const { run, trailName } = route.params || {};
+  const { run, trailName, certification: initialCertification } = route.params || {};
 
   const [trail, setTrail] = useState(null);
+  const [certification, setCertification] = useState(initialCertification || null);
   const [loading, setLoading] = useState(true);
   const mapRef = useRef(null);
 
@@ -41,6 +42,25 @@ export default function RunDetail({ route, navigation }) {
     })();
     return () => { active = false; };
   }, [run?.trailId]);
+
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      if (!run?.id) return;
+      try {
+        const res = await axios.get(`${API_BASE}/api/routes/${run.id}/certification`);
+        if (active) setCertification(res.data || null);
+      } catch (e) {
+        if (e?.response?.status !== 404) {
+          console.error('RunDetail certification fetch error:', e?.message || e);
+        }
+        if (active) setCertification(initialCertification || null);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [initialCertification, run?.id]);
 
   const officialRoute = useMemo(
     () => (trail?.route && Array.isArray(trail.route) ? trail.route : []),
@@ -91,6 +111,18 @@ export default function RunDetail({ route, navigation }) {
 
   return (
     <View style={styles.container}>
+      {certification?.status ? (
+        <View style={styles.certPanel}>
+          <Text style={styles.certTitle}>{certification.badge || 'RF Certification'}</Text>
+          <Text style={styles.certMeta}>
+            Status: {certification.status.replace('_', ' ')} | Detector: {certification.detector || 'n/a'}
+          </Text>
+          <Text style={styles.certMeta}>
+            Detection {certification.detectionRate != null ? `${(certification.detectionRate * 100).toFixed(0)}%` : 'n/a'}
+            {' '}• False alarms {certification.falseAlarmRate != null ? `${(certification.falseAlarmRate * 100).toFixed(0)}%` : 'n/a'}
+          </Text>
+        </View>
+      ) : null}
       <MapBase ref={mapRef} style={styles.map} initialRegion={initialRegion} onLayout={onMapLayout}>
         {startCoords && <Marker coordinate={{ latitude: startCoords.latitude, longitude: startCoords.longitude }} title="Start" />}
         {endCoords &&   <Marker coordinate={{ latitude: endCoords.latitude,   longitude: endCoords.longitude }} title="End"   pinColor="green" />}
@@ -123,4 +155,13 @@ const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#FFF' },
   map: { flex: 1 },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+  certPanel: {
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: '#ddd',
+    backgroundColor: '#f8fafc',
+  },
+  certTitle: { fontWeight: '700', color: '#123', marginBottom: 2 },
+  certMeta: { color: '#345', fontSize: 12 },
 });

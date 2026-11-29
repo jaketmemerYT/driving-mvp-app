@@ -95,7 +95,7 @@ Ensure you have the following installed and configured:
 
    * Scan the displayed QR code in Expo Go on a device connected to the same Wi‑Fi network.
 
-   For the combined Windows development workflow, run `run_all.bat` from the API repository. It starts the API and its ngrok tunnel, writes the current API URL to the app's ignored `.env.local`, and starts Expo in tunnel mode. Expo's bundle tunnel and the API ngrok tunnel are separate connections.
+   For the combined Windows development workflow, run `run_all.bat` from the API repository. It starts the API and its ngrok tunnel, writes the current API URL to the app's ignored `.env.local`, and starts Expo with `npx expo start --tunnel ngrok --clear`. The Expo ngrok tunnel and the API ngrok tunnel are separate connections. SDK 58's default `--tunnel` provider requires an Expo account; specifying `ngrok` retains the previous tunnel workflow.
 
 ---
 

@@ -68,6 +68,19 @@ flowchart TD
   API --> App["App displays run results,<br/>maps and thumbnails"]
 ```
 
+## RF Certification Badge Flow Across Repos
+
+```mermaid
+flowchart TD
+  App["driving-mvp-app<br/>Run list/detail"] --> API["driving-mvp-api<br/>/api/routes + /certification"]
+  API --> DB[("SQLite<br/>routes + routeCertifications")]
+  Signal["driving-signal CLI<br/>certify-api-route"] --> API
+  Signal --> Report["HTML + JSON report artifacts"]
+  API --> App
+```
+
+`driving-signal` exports a route, runs RF detector comparison, computes a certification decision, and posts the result back to the API. The app then reads certification status and badge metadata from API route endpoints and renders them in run cards and run detail.
+
 ## Cloud-Hosted Scaling Target
 
 ```mermaid

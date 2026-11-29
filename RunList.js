@@ -71,6 +71,7 @@ const RunRow = memo(function RunRow({
   official,
   tCats,
   categories,
+  certification,
   colors,   // {liveColor, officialColor, warn1Color, warn2Color, warningThreshold1, warningThreshold2}
   cacheKey, // signatureRunThumb
   onPress,
@@ -115,6 +116,22 @@ const RunRow = memo(function RunRow({
           </View>
         ))}
       </View>
+      {certification?.status ? (
+        <View style={styles.certWrap}>
+          <Text
+            style={[
+              styles.certText,
+              certification.status === 'pass'
+                ? styles.certPass
+                : certification.status === 'needs_review'
+                ? styles.certReview
+                : styles.certFail,
+            ]}
+          >
+            {certification.badge || 'RF Certification'}: {certification.status.replace('_', ' ')}
+          </Text>
+        </View>
+      ) : null}
 
       {coords.length > 0 && (
         <View style={styles.previewWrap}>
@@ -181,6 +198,7 @@ export default function RunList({ navigation }) {
   const [groups, setGroups] = useState([]);
   const [selectedGroup, setSelectedGroup] = useState(null);
   const [filterCatIds, setFilterCatIds] = useState([]);
+  const [certificationsByRouteId, setCertificationsByRouteId] = useState({});
 
   useLayoutEffect(() => {
     navigation.setOptions({
@@ -202,7 +220,19 @@ export default function RunList({ navigation }) {
           ]);
           if (cancelled) return;
 
-          setRuns(rRes.data.sort((a, b) => b.timestamp - a.timestamp));
+          const sortedRuns = (rRes.data || []).sort((a, b) => b.timestamp - a.timestamp);
+          setRuns(sortedRuns);
+          if (sortedRuns.length) {
+            const routeIds = sortedRuns.slice(0, 80).map((r) => r.id).filter(Boolean);
+            if (routeIds.length) {
+              const certRes = await axios.get(
+                `${API_BASE}/api/routes/certifications?routeIds=${encodeURIComponent(routeIds.join(','))}`
+              );
+              if (!cancelled) setCertificationsByRouteId(certRes.data || {});
+            }
+          } else if (!cancelled) {
+            setCertificationsByRouteId({});
+          }
 
           const tNameMap = {};
           const tRouteMap = {};
@@ -318,9 +348,16 @@ export default function RunList({ navigation }) {
                 official={official}
                 tCats={tCats}
                 categories={categories}
+                certification={certificationsByRouteId[item.id]}
                 colors={colors}
                 cacheKey={`run:${item.id}:${signatureRunThumb}`} // <— only run-related prefs
-                onPress={() => navigation.navigate('RunDetail', { run: item, trailName })}
+                onPress={() =>
+                  navigation.navigate('RunDetail', {
+                    run: item,
+                    trailName,
+                    certification: certificationsByRouteId[item.id] || null,
+                  })
+                }
               />
             );
           }}
@@ -360,5 +397,10 @@ const styles = StyleSheet.create({
   previewWrap: { height: 110, marginVertical: 8 },
   previewMap: { flex: 1, borderRadius: 8, overflow: 'hidden' },
   subtitle: { color: '#666' },
+  certWrap: { marginTop: 6 },
+  certText: { fontSize: 12, fontWeight: '700' },
+  certPass: { color: '#177245' },
+  certReview: { color: '#8a5b00' },
+  certFail: { color: '#9f1f1f' },
   empty: { textAlign: 'center', marginTop: 32, color: '#666' },
 });

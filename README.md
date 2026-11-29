@@ -1,6 +1,6 @@
 # Driving MVP App
 
-A React Native (Expo) MVP for authoring trails, recording runs, and comparing on leaderboards. It uses Google/Apple maps via `react-native-maps` (with optional MapTiler tiles), plus a small snapshot layer for smooth list thumbnails.
+A React Native (Expo SDK 58) MVP for authoring trails, recording runs, and comparing on leaderboards. It uses Google/Apple maps via `react-native-maps` (with optional MapTiler tiles), plus a small snapshot layer for smooth list thumbnails.
 
 ## Table of Contents
 - [Architecture](#architecture)
@@ -94,9 +94,11 @@ See [ARCHITECTURE.md](./ARCHITECTURE.md) for Mermaid diagrams of the device, Exp
 - **RunList**:  
   - Filter by groups/categories.
   - **Thumbnail map** shows official route + run colored by deviation.
+  - Shows RF certification badges (when present) from API route certification records.
   - Re-snapshots when `signatureRunThumb` changes.
 - **RunDetail**:  
   - Read-only map of the run vs. official route; honors Preferences colors.
+  - Displays route certification status, detector, and headline metrics.
 - **AddRun**:  
   - Choose trail, group, vehicle, categories → launches **Tracker**.
 
@@ -138,7 +140,8 @@ To populate a fresh local database with demo profiles and vehicles, run `node se
   `GET /api/trailheads/:id/categories`
 
 - Runs (routes):  
-  `GET /api/routes`, `GET /api/routes?userId=...`, `POST /api/routes`
+  `GET /api/routes`, `GET /api/routes?userId=...`, `POST /api/routes`  
+  `GET /api/routes/certifications?routeIds=...`, `GET /api/routes/:id/certification`
 
 - Leaderboard:  
   `GET /api/leaderboard/:trailId` → top runs for a trail
@@ -168,6 +171,7 @@ To populate a fresh local database with demo profiles and vehicles, run `node se
 ## Development
 
 - Expo managed: `npx expo install` for deps (including `expo-haptics`).
+- Use an Expo Go build compatible with SDK 58. After upgrading dependencies, restart the Expo server with `npx expo start --clear`.
 - API URL: set `EXPO_PUBLIC_API_BASE=https://your-api-host` in `.env.local`. The API `run_all.bat` writes the current development ngrok URL to this ignored file before starting Expo.
 - Maps: configure Google Maps / Apple Maps as usual; optionally set `EXPO_PUBLIC_MAPTILER_KEY` in `.env.local` to enable MapTiler tiles.
 - Preferences are stored in `UserContext`’s user object; saving them triggers re-renders and thumbnail refresh via signatures.

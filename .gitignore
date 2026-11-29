@@ -32,6 +32,8 @@ yarn-error.*
 
 # local env files
 .env*.local
+api_base.json
+*.json.old*
 
 # local demo screenshots and captures
 demo-captures/
