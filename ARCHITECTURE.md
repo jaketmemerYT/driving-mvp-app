@@ -81,6 +81,8 @@ flowchart TD
 
 `driving-signal` exports a route, runs RF detector comparison, computes a certification decision, and posts the result back to the API. The app then reads certification status and badge metadata from API route endpoints and renders them in run cards and run detail.
 
+Trail drift detection remains a separate GPS-only subsystem in the app tracker: route deviation thresholds drive live color changes and drift-failure outcome, independent from waypoint signal coverage analysis.
+
 ## Cloud-Hosted Scaling Target
 
 ```mermaid

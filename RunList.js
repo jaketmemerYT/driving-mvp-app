@@ -72,6 +72,7 @@ const RunRow = memo(function RunRow({
   tCats,
   categories,
   certification,
+  signalAnalysis,
   colors,   // {liveColor, officialColor, warn1Color, warn2Color, warningThreshold1, warningThreshold2}
   cacheKey, // signatureRunThumb
   onPress,
@@ -129,6 +130,23 @@ const RunRow = memo(function RunRow({
             ]}
           >
             {certification.badge || 'RF Certification'}: {certification.status.replace('_', ' ')}
+          </Text>
+        </View>
+      ) : null}
+      {signalAnalysis?.waypointSummary ? (
+        <View style={styles.certWrap}>
+          <Text
+            style={[
+              styles.certText,
+              signalAnalysis.status === 'pass'
+                ? styles.certPass
+                : signalAnalysis.status === 'needs_review'
+                ? styles.certReview
+                : styles.certFail,
+            ]}
+          >
+            Waypoint signal: {Math.round((signalAnalysis.waypointSummary.coverageRate || 0) * 100)}%
+            {' '}({signalAnalysis.waypointSummary.reachedWaypoints || 0}/{signalAnalysis.waypointSummary.totalWaypoints || 0})
           </Text>
         </View>
       ) : null}
@@ -199,6 +217,7 @@ export default function RunList({ navigation }) {
   const [selectedGroup, setSelectedGroup] = useState(null);
   const [filterCatIds, setFilterCatIds] = useState([]);
   const [certificationsByRouteId, setCertificationsByRouteId] = useState({});
+  const [signalAnalysesByRouteId, setSignalAnalysesByRouteId] = useState({});
 
   useLayoutEffect(() => {
     navigation.setOptions({
@@ -225,13 +244,32 @@ export default function RunList({ navigation }) {
           if (sortedRuns.length) {
             const routeIds = sortedRuns.slice(0, 80).map((r) => r.id).filter(Boolean);
             if (routeIds.length) {
-              const certRes = await axios.get(
-                `${API_BASE}/api/routes/certifications?routeIds=${encodeURIComponent(routeIds.join(','))}`
-              );
-              if (!cancelled) setCertificationsByRouteId(certRes.data || {});
+              let certData = {};
+              let signalData = {};
+              try {
+                const certRes = await axios.get(
+                  `${API_BASE}/api/routes/certifications?routeIds=${encodeURIComponent(routeIds.join(','))}`
+                );
+                certData = certRes.data || {};
+              } catch (e) {
+                console.warn('RunList certification batch fetch failed:', e?.message || e);
+              }
+              try {
+                const signalRes = await axios.get(
+                  `${API_BASE}/api/routes/signal-analyses?routeIds=${encodeURIComponent(routeIds.join(','))}`
+                );
+                signalData = signalRes.data || {};
+              } catch (e) {
+                console.warn('RunList signal analysis batch fetch failed:', e?.message || e);
+              }
+              if (!cancelled) {
+                setCertificationsByRouteId(certData);
+                setSignalAnalysesByRouteId(signalData);
+              }
             }
           } else if (!cancelled) {
             setCertificationsByRouteId({});
+            setSignalAnalysesByRouteId({});
           }
 
           const tNameMap = {};
@@ -349,6 +387,7 @@ export default function RunList({ navigation }) {
                 tCats={tCats}
                 categories={categories}
                 certification={certificationsByRouteId[item.id]}
+                signalAnalysis={signalAnalysesByRouteId[item.id]}
                 colors={colors}
                 cacheKey={`run:${item.id}:${signatureRunThumb}`} // <— only run-related prefs
                 onPress={() =>
@@ -356,6 +395,7 @@ export default function RunList({ navigation }) {
                     run: item,
                     trailName,
                     certification: certificationsByRouteId[item.id] || null,
+                    signalAnalysis: signalAnalysesByRouteId[item.id] || null,
                   })
                 }
               />

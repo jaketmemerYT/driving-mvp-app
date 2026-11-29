@@ -43,6 +43,11 @@ A React Native (Expo SDK 58) MVP for authoring trails, recording runs, and compa
   - within threshold → *Live Route Color*
   - beyond warn threshold → *Warning Color 1*
   - beyond critical threshold → *Warning Color 2*
+  - sustained critical drift is marked as a trail-drift failure for the run
+
+- **Waypoint signal subsystem (separate from drift)**  
+  Tracker computes route waypoints (default 500 ft spacing) and monitors per-sample GPS signal quality score from location accuracy.  
+  Waypoint hit/miss coverage is recorded separately and surfaced in run list/detail cards.
 
 - **Preferences** (per active user)  
   - `liveRouteColor`, `officialRouteColor`, `warningColor1`, `warningColor2`
@@ -99,6 +104,7 @@ See [ARCHITECTURE.md](./ARCHITECTURE.md) for Mermaid diagrams of the device, Exp
 - **RunDetail**:  
   - Read-only map of the run vs. official route; honors Preferences colors.
   - Displays route certification status, detector, and headline metrics.
+  - Displays waypoint signal coverage and separate trail-drift outcome.
 - **AddRun**:  
   - Choose trail, group, vehicle, categories → launches **Tracker**.
 
@@ -141,7 +147,8 @@ To populate a fresh local database with demo profiles and vehicles, run `node se
 
 - Runs (routes):  
   `GET /api/routes`, `GET /api/routes?userId=...`, `POST /api/routes`  
-  `GET /api/routes/certifications?routeIds=...`, `GET /api/routes/:id/certification`
+  `GET /api/routes/certifications?routeIds=...`, `GET /api/routes/:id/certification`  
+  `GET /api/routes/signal-analyses?routeIds=...`, `GET /api/routes/:id/signal-analysis`, `POST /api/routes/:id/signal-analysis`
 
 - Leaderboard:  
   `GET /api/leaderboard/:trailId` → top runs for a trail

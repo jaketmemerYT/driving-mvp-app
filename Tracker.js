@@ -19,22 +19,21 @@ import MapBase from './MapBase';
 import { API_BASE } from './config';
 import { UserContext } from './UserContext';
 import { useRouteColors } from './useRouteColors';
+import {
+  buildWaypointsFromRoute,
+  haversineMeters,
+  signalScoreFromAccuracy,
+  statusFromSignalScore,
+  summarizeWaypoints,
+} from './waypointUtils';
 
 // --- helpers ---
 const FT_TO_M = 0.3048;
-
-function haversineMeters(a, b) {
-  const toRad = (d) => (d * Math.PI) / 180;
-  const R = 6371000;
-  const dLat = toRad(b.latitude - a.latitude);
-  const dLon = toRad(b.longitude - a.longitude);
-  const lat1 = toRad(a.latitude);
-  const lat2 = toRad(b.latitude);
-  const s1 = Math.sin(dLat / 2);
-  const s2 = Math.sin(dLon / 2);
-  const h = s1 * s1 + s2 * s2 * Math.cos(lat1) * Math.cos(lat2);
-  return 2 * R * Math.asin(Math.sqrt(h));
-}
+const WAYPOINT_SPACING_FT = 500;
+const WAYPOINT_HIT_RADIUS_M = 60;
+const WAYPOINT_MIN_SIGNAL_SCORE = 0.45;
+const DRIFT_FAIL_THRESHOLD_MULTIPLIER = 1.25;
+const DRIFT_FAIL_CONSECUTIVE_POINTS = 8;
 
 // nearest distance to any point in an official polyline (fast MVP)
 function minDistanceToPolylineMeters(pt, polyline) {
@@ -48,7 +47,7 @@ function minDistanceToPolylineMeters(pt, polyline) {
 }
 
 export default function Tracker({ route, navigation }) {
-  const { user } = useContext(UserContext);
+  const { user, authToken } = useContext(UserContext);
   const {
     liveColor,
     officialColor,
@@ -84,10 +83,24 @@ export default function Tracker({ route, navigation }) {
 
   // live stroke color that can change with deviation
   const [strokeColor, setStrokeColor] = useState(liveColor);
+  const [signalStatus, setSignalStatus] = useState('weak');
+  const [signalScore, setSignalScore] = useState(0);
+  const [waypoints, setWaypoints] = useState([]);
+  const [waypointStates, setWaypointStates] = useState([]);
+  const [waypointAlert, setWaypointAlert] = useState(null);
+  const [driftFailed, setDriftFailed] = useState(false);
+  const [maxDeviationM, setMaxDeviationM] = useState(0);
 
   // track current deviation zone to avoid spamming haptics
   // zone: 0=ok, 1=warn1, 2=warn2
   const zoneRef = useRef(0);
+  const waypointsRef = useRef([]);
+  const waypointStatesRef = useRef([]);
+  const waypointAlertedRef = useRef(new Set());
+  const signalObservationsRef = useRef([]);
+  const criticalDriftConsecutiveRef = useRef(0);
+  const maxDeviationRef = useRef(0);
+  const driftFailedRef = useRef(false);
 
   // --- load trail & vehicles on focus ---
   useEffect(() => {
@@ -112,6 +125,14 @@ export default function Tracker({ route, navigation }) {
         if (!region && start && start.latitude != null) {
           setRegion({ ...start, latitudeDelta: 0.01, longitudeDelta: 0.01 });
         }
+
+        const generatedWaypoints = buildWaypointsFromRoute(t.data.route || [], WAYPOINT_SPACING_FT);
+        const defaultStates = generatedWaypoints.map((w) => ({ id: w.id, state: 'pending' }));
+        waypointsRef.current = generatedWaypoints;
+        waypointStatesRef.current = defaultStates;
+        waypointAlertedRef.current = new Set();
+        setWaypoints(generatedWaypoints);
+        setWaypointStates(defaultStates);
       } catch (err) {
         console.error(err);
         Alert.alert('Error', 'Could not load trail/vehicles.');
@@ -171,13 +192,36 @@ export default function Tracker({ route, navigation }) {
     // reset to preferred live color on start
     setStrokeColor(liveColor);
     zoneRef.current = 0;
+    setDriftFailed(false);
+    driftFailedRef.current = false;
+    setMaxDeviationM(0);
+    criticalDriftConsecutiveRef.current = 0;
+    maxDeviationRef.current = 0;
+    signalObservationsRef.current = [];
+    setWaypointAlert(null);
+    waypointAlertedRef.current = new Set();
+    const resetStates = (waypointsRef.current || []).map((w) => ({ id: w.id, state: 'pending' }));
+    waypointStatesRef.current = resetStates;
+    setWaypointStates(resetStates);
 
     watchRef.current = await Location.watchPositionAsync(
       { accuracy: Location.Accuracy.High, distanceInterval: 1, timeInterval: 1000 },
       (loc) => {
-        const pt = { ...loc.coords };
+        const pt = { ...loc.coords, timestamp: loc.timestamp || Date.now() };
         coordsRef.current.push(pt);
         setCoords([...coordsRef.current]);
+        const nextSignalScore = signalScoreFromAccuracy(pt.accuracy);
+        setSignalScore(nextSignalScore);
+        setSignalStatus(statusFromSignalScore(nextSignalScore));
+        signalObservationsRef.current.push({
+          index: signalObservationsRef.current.length,
+          latitude: pt.latitude,
+          longitude: pt.longitude,
+          gpsAccuracyM: Number.isFinite(pt.accuracy) ? Number(pt.accuracy) : null,
+          speedMps: Number.isFinite(pt.speed) ? Number(pt.speed) : null,
+          signalScore: nextSignalScore,
+          timestampMs: Number(pt.timestamp || Date.now()),
+        });
 
         // keep map centered
         setRegion((r) =>
@@ -204,7 +248,7 @@ export default function Tracker({ route, navigation }) {
           }
 
           // update color if changed
-          if (nextColor !== strokeColor) setStrokeColor(nextColor);
+          setStrokeColor((prev) => (prev === nextColor ? prev : nextColor));
 
           // haptics on upward zone transitions only (no await here)
           if (nextZone > zoneRef.current) {
@@ -213,6 +257,57 @@ export default function Tracker({ route, navigation }) {
             ).catch(() => {});
           }
           zoneRef.current = nextZone;
+
+          if (Number.isFinite(distM)) {
+            if (distM > maxDeviationRef.current) {
+              maxDeviationRef.current = distM;
+              setMaxDeviationM(distM);
+            }
+            const failM = warn2M * DRIFT_FAIL_THRESHOLD_MULTIPLIER;
+            if (distM >= failM) {
+              criticalDriftConsecutiveRef.current += 1;
+              if (!driftFailedRef.current && criticalDriftConsecutiveRef.current >= DRIFT_FAIL_CONSECUTIVE_POINTS) {
+                driftFailedRef.current = true;
+                setDriftFailed(true);
+                setWaypointAlert('Run marked failed: sustained critical trail drift detected.');
+              }
+            } else {
+              criticalDriftConsecutiveRef.current = 0;
+            }
+          }
+        }
+
+        const waypointStatesLocal = waypointStatesRef.current || [];
+        const pendingIdx = waypointStatesLocal.findIndex((s) => s.state === 'pending');
+        if (pendingIdx !== -1 && waypointsRef.current[pendingIdx]) {
+          const wp = waypointsRef.current[pendingIdx];
+          const dToWp = haversineMeters(pt, wp);
+          if (dToWp <= WAYPOINT_HIT_RADIUS_M) {
+            const updated = waypointStatesLocal.slice();
+            if (nextSignalScore >= WAYPOINT_MIN_SIGNAL_SCORE) {
+              updated[pendingIdx] = {
+                id: wp.id,
+                state: 'reached',
+                signalScore: nextSignalScore,
+                gpsAccuracyM: Number.isFinite(pt.accuracy) ? Number(pt.accuracy) : null,
+                timestampMs: Number(pt.timestamp || Date.now()),
+              };
+            } else {
+              updated[pendingIdx] = {
+                id: wp.id,
+                state: 'missed',
+                signalScore: nextSignalScore,
+                gpsAccuracyM: Number.isFinite(pt.accuracy) ? Number(pt.accuracy) : null,
+                timestampMs: Number(pt.timestamp || Date.now()),
+              };
+              if (!waypointAlertedRef.current.has(wp.id)) {
+                setWaypointAlert(`Waypoint ${pendingIdx + 1} missed expected signal quality.`);
+                waypointAlertedRef.current.add(wp.id);
+              }
+            }
+            waypointStatesRef.current = updated;
+            setWaypointStates(updated);
+          }
         }
       }
     );
@@ -239,17 +334,54 @@ export default function Tracker({ route, navigation }) {
         coords: runCoords,
         duration,
         avgSpeed,
+        driftStatus: driftFailedRef.current ? 'fail' : 'pass',
+        maxDeviationM: maxDeviationRef.current || 0,
         vehicleId: selectedVehicleId,
         userId: user.id,
         groupId: null,
       };
       const res = await axios.post(`${API_BASE}/api/routes`, payload);
 
+      const summary = summarizeWaypoints(waypointsRef.current, waypointStatesRef.current);
+      const waypointStatus =
+        summary.coverageRate == null
+          ? 'needs_review'
+          : summary.coverageRate >= 0.9
+          ? 'pass'
+          : summary.coverageRate >= 0.7
+          ? 'needs_review'
+          : 'fail';
+      if (authToken && res.data?.id) {
+        await axios.post(`${API_BASE}/api/routes/${res.data.id}/signal-analysis`, {
+          status: waypointStatus,
+          waypointSummary: {
+            ...summary,
+            spacingFt: WAYPOINT_SPACING_FT,
+            hitRadiusM: WAYPOINT_HIT_RADIUS_M,
+            minSignalScore: WAYPOINT_MIN_SIGNAL_SCORE,
+          },
+          observations: signalObservationsRef.current.slice(-2500),
+        });
+      }
+
       // clear local buffer
       coordsRef.current = [];
       setCoords([]);
+      signalObservationsRef.current = [];
 
-      navigation.replace('RunDetail', { run: res.data, trailName });
+      navigation.replace('RunDetail', {
+        run: res.data,
+        trailName,
+        signalAnalysis: {
+          status: waypointStatus,
+          waypointSummary: {
+            ...summary,
+            spacingFt: WAYPOINT_SPACING_FT,
+            hitRadiusM: WAYPOINT_HIT_RADIUS_M,
+            minSignalScore: WAYPOINT_MIN_SIGNAL_SCORE,
+          },
+        },
+      });
     } catch (err) {
       console.error(err);
       Alert.alert('Upload failed', err.response?.data?.error || err.message);
@@ -307,35 +439,67 @@ export default function Tracker({ route, navigation }) {
   const startMarker = coords[0];
   const lastMarker = coords[coords.length - 1];
   const official = trail?.route || [];
+  const waypointSummary = summarizeWaypoints(waypoints, waypointStates);
+  const signalStatusLabel =
+    signalStatus === 'good' ? 'Signal Good' : signalStatus === 'degraded' ? 'Signal Degraded' : 'Signal Weak';
+  const signalStatusStyle =
+    signalStatus === 'good' ? styles.statusGood : signalStatus === 'degraded' ? styles.statusDegraded : styles.statusWeak;
 
   return (
-    <MapBase
-      style={styles.map}
-      initialRegion={region}
-      tilesEnabled={true}
-      cacheEnabled={Platform.OS === 'android'}
-    >
-      {/* official route */}
-      {official.length > 1 && (
-        <Polyline coordinates={official} strokeWidth={4} strokeColor={officialColor} />
-      )}
+    <View style={styles.mapContainer}>
+      <MapBase
+        style={styles.map}
+        initialRegion={region}
+        tilesEnabled={true}
+        cacheEnabled={Platform.OS === 'android'}
+      >
+        {/* official route */}
+        {official.length > 1 && (
+          <Polyline coordinates={official} strokeWidth={4} strokeColor={officialColor} />
+        )}
 
-      {/* live route */}
-      {coords.length > 1 && <Polyline coordinates={coords} strokeWidth={4} strokeColor={strokeColor} />}
+        {/* live route */}
+        {coords.length > 1 && <Polyline coordinates={coords} strokeWidth={4} strokeColor={strokeColor} />}
 
-      {/* markers */}
-      {trail?.coords && <Marker coordinate={trail.coords} title="Trailhead" />}
-      {trail?.endCoords && <Marker coordinate={trail.endCoords} title="End" pinColor="green" />}
-      {startMarker && <Marker coordinate={startMarker} title="Start (This run)" />}
-      {lastMarker && <Marker coordinate={lastMarker} title="You" />}
-      {trail?.endCoords && <Circle center={trail.endCoords} radius={6} />}
-    </MapBase>
+        {/* markers */}
+        {trail?.coords && <Marker coordinate={trail.coords} title="Trailhead" />}
+        {trail?.endCoords && <Marker coordinate={trail.endCoords} title="End" pinColor="green" />}
+        {startMarker && <Marker coordinate={startMarker} title="Start (This run)" />}
+        {lastMarker && <Marker coordinate={lastMarker} title="You" />}
+        {trail?.endCoords && <Circle center={trail.endCoords} radius={6} />}
+      </MapBase>
+
+      <View style={styles.topOverlay}>
+        <View style={[styles.signalChip, signalStatusStyle]}>
+          <Text style={styles.signalChipText}>
+            {signalStatusLabel} • {Math.round(signalScore * 100)}%
+          </Text>
+        </View>
+        <View style={styles.progressChip}>
+          <Text style={styles.progressText}>
+            Waypoints {waypointSummary.reachedWaypoints}/{waypointSummary.totalWaypoints || 0}
+            {waypointSummary.coverageRate == null ? '' : ` (${Math.round(waypointSummary.coverageRate * 100)}%)`}
+          </Text>
+        </View>
+        <View style={styles.progressChip}>
+          <Text style={styles.progressText}>
+            Drift: {Math.round(maxDeviationM)}m max {driftFailed ? '• FAILED' : ''}
+          </Text>
+        </View>
+        {waypointAlert ? (
+          <View style={styles.alertBanner}>
+            <Text style={styles.alertText}>{waypointAlert}</Text>
+          </View>
+        ) : null}
+      </View>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
   container: { flex: 1, padding: 16 },
   center: { flex: 1, justifyContent: 'center', alignItems: 'center' },
+  mapContainer: { flex: 1 },
   map: { flex: 1 },
   subheader: { marginBottom: 8, fontWeight: '500' },
   vehicleItem: {
@@ -349,4 +513,37 @@ const styles = StyleSheet.create({
     borderColor: '#007AFF',
     backgroundColor: '#E6F0FF',
   },
+  topOverlay: {
+    position: 'absolute',
+    top: 10,
+    left: 10,
+    right: 10,
+  },
+  signalChip: {
+    alignSelf: 'flex-start',
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 14,
+    marginBottom: 6,
+  },
+  statusGood: { backgroundColor: '#177245' },
+  statusDegraded: { backgroundColor: '#8a5b00' },
+  statusWeak: { backgroundColor: '#8b1f1f' },
+  signalChipText: { color: '#fff', fontWeight: '700', fontSize: 12 },
+  progressChip: {
+    alignSelf: 'flex-start',
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 12,
+    backgroundColor: 'rgba(15,23,42,0.78)',
+    marginBottom: 6,
+  },
+  progressText: { color: '#fff', fontSize: 12, fontWeight: '600' },
+  alertBanner: {
+    backgroundColor: 'rgba(153,27,27,0.88)',
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 8,
+  },
+  alertText: { color: '#fff', fontSize: 12, fontWeight: '700' },
 });

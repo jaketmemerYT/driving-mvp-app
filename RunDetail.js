@@ -10,10 +10,11 @@ import { buildDeviationSegments } from './geoUtils';
 
 export default function RunDetail({ route, navigation }) {
   const { liveColor, warn1Color, warn2Color, warningThreshold1, warningThreshold2, officialColor } = useRouteColors();
-  const { run, trailName, certification: initialCertification } = route.params || {};
+  const { run, trailName, certification: initialCertification, signalAnalysis: initialSignalAnalysis } = route.params || {};
 
   const [trail, setTrail] = useState(null);
   const [certification, setCertification] = useState(initialCertification || null);
+  const [signalAnalysis, setSignalAnalysis] = useState(initialSignalAnalysis || null);
   const [loading, setLoading] = useState(true);
   const mapRef = useRef(null);
 
@@ -61,6 +62,25 @@ export default function RunDetail({ route, navigation }) {
       active = false;
     };
   }, [initialCertification, run?.id]);
+
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      if (!run?.id) return;
+      try {
+        const res = await axios.get(`${API_BASE}/api/routes/${run.id}/signal-analysis`);
+        if (active) setSignalAnalysis(res.data || null);
+      } catch (e) {
+        if (e?.response?.status !== 404) {
+          console.error('RunDetail signal analysis fetch error:', e?.message || e);
+        }
+        if (active) setSignalAnalysis(initialSignalAnalysis || null);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [initialSignalAnalysis, run?.id]);
 
   const officialRoute = useMemo(
     () => (trail?.route && Array.isArray(trail.route) ? trail.route : []),
@@ -123,6 +143,30 @@ export default function RunDetail({ route, navigation }) {
           </Text>
         </View>
       ) : null}
+      {signalAnalysis?.waypointSummary ? (
+        <View style={styles.certPanel}>
+          <Text style={styles.certTitle}>Waypoint Signal Coverage</Text>
+          <Text style={styles.certMeta}>
+            Status: {(signalAnalysis.status || 'needs_review').replace('_', ' ')} | Coverage:{' '}
+            {signalAnalysis.waypointSummary.coverageRate == null
+              ? 'n/a'
+              : `${Math.round(signalAnalysis.waypointSummary.coverageRate * 100)}%`}
+          </Text>
+          <Text style={styles.certMeta}>
+            Reached {signalAnalysis.waypointSummary.reachedWaypoints || 0}
+            {' / '}
+            {signalAnalysis.waypointSummary.totalWaypoints || 0}
+            {' '}• Missed {signalAnalysis.waypointSummary.missedWaypoints || 0}
+          </Text>
+        </View>
+      ) : null}
+      <View style={styles.certPanel}>
+        <Text style={styles.certTitle}>Trail Drift</Text>
+        <Text style={styles.certMeta}>
+          Status: {run?.driftStatus === 'fail' ? 'failed' : 'pass'} | Max deviation:{' '}
+          {run?.maxDeviationM != null ? `${Math.round(run.maxDeviationM)}m` : 'n/a'}
+        </Text>
+      </View>
       <MapBase ref={mapRef} style={styles.map} initialRegion={initialRegion} onLayout={onMapLayout}>
         {startCoords && <Marker coordinate={{ latitude: startCoords.latitude, longitude: startCoords.longitude }} title="Start" />}
         {endCoords &&   <Marker coordinate={{ latitude: endCoords.latitude,   longitude: endCoords.longitude }} title="End"   pinColor="green" />}
