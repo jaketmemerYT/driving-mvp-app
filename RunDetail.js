@@ -219,14 +219,6 @@ export default function RunDetail({ route, navigation }) {
     });
   }, [allFitCoords]);
 
-  if (loading || !run) {
-    return (
-      <View style={styles.center}>
-        <ActivityIndicator size="large" />
-      </View>
-    );
-  }
-
   const initialRegion = startCoords
     ? { latitude: startCoords.latitude, longitude: startCoords.longitude, latitudeDelta: 0.01, longitudeDelta: 0.01 }
     : run?.coords?.[0]
@@ -349,6 +341,14 @@ export default function RunDetail({ route, navigation }) {
     if (state === 'error') return styles.timelineDotError;
     return styles.timelineDotPending;
   };
+
+  if (loading || !run) {
+    return (
+      <View style={styles.center}>
+        <ActivityIndicator size="large" />
+      </View>
+    );
+  }
 
   return (
     <View style={styles.container}>
