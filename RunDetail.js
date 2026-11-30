@@ -10,6 +10,24 @@ import { buildDeviationSegments } from './geoUtils';
 import { UserContext } from './UserContext';
 import { computeOwnerRunInsights } from './runInsights';
 
+function statusRank(status) {
+  if (status === 'pass') return 3;
+  if (status === 'needs_review') return 2;
+  if (status === 'fail') return 1;
+  return 0;
+}
+
+function formatStatusLabel(status) {
+  return String(status || 'unknown').replace('_', ' ');
+}
+
+function formatTime(ts) {
+  if (!ts) return '—';
+  const n = Number(ts);
+  if (!Number.isFinite(n) || n <= 0) return '—';
+  return new Date(n).toLocaleTimeString();
+}
+
 export default function RunDetail({ route, navigation }) {
   const { user, authToken } = useContext(UserContext);
   const { liveColor, warn1Color, warn2Color, warningThreshold1, warningThreshold2, officialColor } = useRouteColors();
@@ -268,6 +286,70 @@ export default function RunDetail({ route, navigation }) {
     }
   }, [openReportUrl]);
 
+  const analysisTimeline = useMemo(() => {
+    const status = analysisJob?.status || null;
+    const hasJob = !!analysisJob;
+    const started = !!analysisJob?.startedAt;
+    const completed = status === 'completed';
+    const failed = status === 'failed';
+    return [
+      {
+        key: 'queued',
+        label: 'Queued',
+        detail: hasJob ? `Created ${formatTime(analysisJob?.createdAt)}` : 'Not requested',
+        state: hasJob ? 'done' : 'pending',
+      },
+      {
+        key: 'running',
+        label: 'Processing',
+        detail: started ? `Started ${formatTime(analysisJob?.startedAt)}` : 'Waiting for worker',
+        state: status === 'running' ? 'active' : started ? 'done' : 'pending',
+      },
+      {
+        key: 'certified',
+        label: 'Certified',
+        detail: completed
+          ? `Status ${formatStatusLabel(
+              analysisJob?.metadata?.finalCertificationStatus || certification?.status || 'unknown'
+            )}`
+          : failed
+          ? 'Certification failed'
+          : 'Awaiting completion',
+        state: completed ? 'done' : failed ? 'error' : 'pending',
+      },
+      {
+        key: 'report',
+        label: 'Report ready',
+        detail: openReportUrl ? 'Report available to open' : 'Report not available yet',
+        state: openReportUrl ? 'done' : failed ? 'error' : 'pending',
+      },
+    ];
+  }, [analysisJob, certification?.status, openReportUrl]);
+
+  const badgeDeltaText = useMemo(() => {
+    const previous = analysisJob?.metadata?.previousCertificationStatus || null;
+    const current = analysisJob?.metadata?.finalCertificationStatus || certification?.status || null;
+    if (!previous && !current) return null;
+    if (!previous && current) return `New badge status: ${formatStatusLabel(current)}`;
+    if (previous && !current) return null;
+    if (previous === current) return `Badge unchanged: ${formatStatusLabel(current)}`;
+    const delta = statusRank(current) - statusRank(previous);
+    if (delta > 0) {
+      return `Badge improved: ${formatStatusLabel(previous)} → ${formatStatusLabel(current)} (+${delta})`;
+    }
+    if (delta < 0) {
+      return `Badge regressed: ${formatStatusLabel(previous)} → ${formatStatusLabel(current)} (${delta})`;
+    }
+    return `Badge changed: ${formatStatusLabel(previous)} → ${formatStatusLabel(current)}`;
+  }, [analysisJob?.metadata?.finalCertificationStatus, analysisJob?.metadata?.previousCertificationStatus, certification?.status]);
+
+  const timelineDotStyle = (state) => {
+    if (state === 'done') return styles.timelineDotDone;
+    if (state === 'active') return styles.timelineDotActive;
+    if (state === 'error') return styles.timelineDotError;
+    return styles.timelineDotPending;
+  };
+
   return (
     <View style={styles.container}>
       <View style={styles.certPanel}>
@@ -300,6 +382,21 @@ export default function RunDetail({ route, navigation }) {
           Job status: {analysisJob?.status || 'not requested'}
           {analysisJob?.errorMessage ? ` • ${analysisJob.errorMessage}` : ''}
         </Text>
+        {badgeDeltaText ? <Text style={styles.certMeta}>{badgeDeltaText}</Text> : null}
+        <View style={styles.timelineWrap}>
+          {analysisTimeline.map((step, idx) => (
+            <View key={step.key} style={styles.timelineRow}>
+              <View style={styles.timelineTrackCol}>
+                <View style={[styles.timelineDotBase, timelineDotStyle(step.state)]} />
+                {idx < analysisTimeline.length - 1 ? <View style={styles.timelineLine} /> : null}
+              </View>
+              <View style={styles.timelineTextCol}>
+                <Text style={styles.timelineLabel}>{step.label}</Text>
+                <Text style={styles.timelineDetail}>{step.detail}</Text>
+              </View>
+            </View>
+          ))}
+        </View>
         {isOwner ? (
           <View style={styles.actionsRow}>
             <Button
@@ -411,4 +508,16 @@ const styles = StyleSheet.create({
   certMeta: { color: '#345', fontSize: 12 },
   actionsRow: { flexDirection: 'row', marginTop: 8, alignItems: 'center' },
   actionSpacer: { width: 8 },
+  timelineWrap: { marginTop: 8, marginBottom: 2 },
+  timelineRow: { flexDirection: 'row' },
+  timelineTrackCol: { width: 20, alignItems: 'center' },
+  timelineTextCol: { flex: 1, paddingBottom: 10 },
+  timelineDotBase: { width: 10, height: 10, borderRadius: 5, marginTop: 2 },
+  timelineDotDone: { backgroundColor: '#15803d' },
+  timelineDotActive: { backgroundColor: '#2563eb' },
+  timelineDotError: { backgroundColor: '#b91c1c' },
+  timelineDotPending: { backgroundColor: '#94a3b8' },
+  timelineLine: { width: 2, flex: 1, backgroundColor: '#cbd5e1', marginTop: 2, marginBottom: -2 },
+  timelineLabel: { color: '#0f172a', fontWeight: '700', fontSize: 12 },
+  timelineDetail: { color: '#475569', fontSize: 12, marginTop: 1 },
 });
