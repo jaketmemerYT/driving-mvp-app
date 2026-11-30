@@ -8,6 +8,7 @@ import {
   ActivityIndicator,
   StyleSheet,
   ScrollView,
+  Switch,
   TouchableOpacity,
 } from 'react-native';
 import { Picker } from '@react-native-picker/picker';
@@ -64,6 +65,7 @@ export default function AddTrail({ navigation }) {
   const [recording, setRecording] = useState(false);
   const [addWaypointMode, setAddWaypointMode] = useState(false);
   const [manualWaypoints, setManualWaypoints] = useState([]);
+  const [planPhysicalBeacons, setPlanPhysicalBeacons] = useState(false);
   const [vehicles, setVehicles] = useState([]);
   const [selectedVehicleId, setSelectedVehicleId] = useState(null);
   const watchRef = useRef(null);
@@ -233,6 +235,11 @@ export default function AddTrail({ navigation }) {
           latitude: w.latitude,
           longitude: w.longitude,
           label: w.label || `Waypoint ${idx + 1}`,
+          beacon: {
+            kind: planPhysicalBeacons ? 'planned-physical' : 'virtual',
+            txPowerDbm: 0,
+            frequencyMhz: 433.92,
+          },
         })),
         route: routeToSave.map((p) => ({
           latitude: p.latitude,
@@ -340,7 +347,13 @@ export default function AddTrail({ navigation }) {
           {startCoords && <Marker coordinate={startCoords} title="Trail Start" pinColor="#007AFF" />}
           {endCoords && <Marker coordinate={endCoords} pinColor="green" title="Target Endpoint" />}
           {manualWaypoints.map((wp, idx) => (
-            <Marker key={wp.id || `mwp_${idx}`} coordinate={wp} title={wp.label || `Waypoint ${idx + 1}`} pinColor="#a855f7" />
+            <Marker
+              key={wp.id || `mwp_${idx}`}
+              coordinate={wp}
+              title={wp.label || `Waypoint ${idx + 1}`}
+              description={planPhysicalBeacons ? 'Planned physical beacon site' : 'Virtual beacon'}
+              pinColor={planPhysicalBeacons ? '#f97316' : '#a855f7'}
+            />
           ))}
           {route.length > 1 && (
             <Polyline
@@ -367,6 +380,18 @@ export default function AddTrail({ navigation }) {
             }
           />
         </View>
+        {manualWaypoints.length > 0 ? (
+          <View style={styles.beaconToggleRow}>
+            <View style={styles.beaconToggleText}>
+              <Text style={styles.waypointText}>Plan physical beacons at these waypoints</Text>
+              <Text style={styles.hint}>
+                Every waypoint is a virtual beacon. Turn this on to mark them as candidate sites for real transmitters
+                (433.92 MHz) so RF analysis can report link margin per site.
+              </Text>
+            </View>
+            <Switch value={planPhysicalBeacons} onValueChange={setPlanPhysicalBeacons} />
+          </View>
+        ) : null}
         {manualWaypoints.length > 0 ? (
           <View style={styles.waypointList}>
             {manualWaypoints.map((wp, idx) => (
@@ -428,6 +453,8 @@ const styles = StyleSheet.create({
     backgroundColor: '#E6F0FF',
   },
   waypointList: { marginBottom: 8 },
+  beaconToggleRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 8 },
+  beaconToggleText: { flex: 1, paddingRight: 8 },
   waypointItem: {
     paddingVertical: 6,
     paddingHorizontal: 8,

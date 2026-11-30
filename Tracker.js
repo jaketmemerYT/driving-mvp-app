@@ -28,6 +28,8 @@ import {
   statusFromSignalScore,
   summarizeWaypoints,
 } from './waypointUtils';
+import { buildRfSample, summarizeRfSamples } from './rfTelemetry';
+import { createLinkMonitor } from './linkMonitor';
 
 // --- helpers ---
 const FT_TO_M = 0.3048;
@@ -46,6 +48,15 @@ function minDistanceToPolylineMeters(pt, polyline) {
     if (d < min) min = d;
   }
   return min;
+}
+
+// one-line link readout for the live HUD
+function formatRfLink(rf) {
+  const tech = rf.cellularGeneration ? rf.cellularGeneration.toUpperCase() : rf.networkType ? rf.networkType.toUpperCase() : 'LINK';
+  if (rf.isConnected === false) return `${tech} • offline`;
+  const latency = rf.linkLatencyMs != null ? `${Math.round(rf.linkLatencyMs)} ms` : 'probing…';
+  const score = rf.linkScore != null ? ` • ${Math.round(rf.linkScore * 100)}%` : '';
+  return `${tech} • ${latency}${score}`;
 }
 
 export default function Tracker({ route, navigation }) {
@@ -107,7 +118,15 @@ export default function Tracker({ route, navigation }) {
   const maxDeviationRef = useRef(0);
   const driftFailedRef = useRef(false);
   const waypointSpacingRef = useRef(WAYPOINT_SPACING_FT);
+  const linkMonitorRef = useRef(null);
+  const [rfHud, setRfHud] = useState(null);
 
+  useEffect(
+    () => () => {
+      linkMonitorRef.current?.stop();
+    },
+    []
+  );
   // --- load trail & vehicles on focus ---
   useEffect(() => {
     let active = true;
@@ -219,16 +238,28 @@ export default function Tracker({ route, navigation }) {
     const resetStates = (waypointsRef.current || []).map((w) => ({ id: w.id, state: 'pending' }));
     waypointStatesRef.current = resetStates;
     setWaypointStates(resetStates);
+    setRfHud(null);
+
+    linkMonitorRef.current?.stop();
+    linkMonitorRef.current = createLinkMonitor({ apiBase: API_BASE });
+    linkMonitorRef.current.start().catch(() => {});
 
     watchRef.current = await Location.watchPositionAsync(
       { accuracy: Location.Accuracy.High, distanceInterval: 1, timeInterval: 1000 },
       (loc) => {
-        const pt = { ...loc.coords, timestamp: loc.timestamp || Date.now() };
+        const rawPt = { ...loc.coords, timestamp: loc.timestamp || Date.now() };
+        const nextSignalScore = signalScoreFromAccuracy(rawPt.accuracy);
+        const rf = buildRfSample(rawPt, {
+          link: linkMonitorRef.current?.snapshot(),
+          beacons: waypointsRef.current,
+        });
+        // RF block travels with the route point so driving-signal can analyze it without a second fetch.
+        const pt = { ...rawPt, signalScore: nextSignalScore, rf };
         coordsRef.current.push(pt);
         setCoords([...coordsRef.current]);
-        const nextSignalScore = signalScoreFromAccuracy(pt.accuracy);
         setSignalScore(nextSignalScore);
         setSignalStatus(statusFromSignalScore(nextSignalScore));
+        setRfHud(rf);
         signalObservationsRef.current.push({
           index: signalObservationsRef.current.length,
           latitude: pt.latitude,
@@ -237,6 +268,7 @@ export default function Tracker({ route, navigation }) {
           speedMps: Number.isFinite(pt.speed) ? Number(pt.speed) : null,
           signalScore: nextSignalScore,
           timestampMs: Number(pt.timestamp || Date.now()),
+          ...rf,
         });
 
         // keep map centered
@@ -300,6 +332,14 @@ export default function Tracker({ route, navigation }) {
           const dToWp = haversineMeters(pt, wp);
           if (dToWp <= WAYPOINT_HIT_RADIUS_M) {
             const updated = waypointStatesLocal.slice();
+            const wpRf = {
+              linkScore: rf.linkScore ?? null,
+              linkLatencyMs: rf.linkLatencyMs ?? null,
+              networkType: rf.networkType ?? null,
+              cellularGeneration: rf.cellularGeneration ?? null,
+              beaconRssiDbm: rf.beaconRssiDbm ?? null,
+              beaconDistanceM: rf.beaconDistanceM ?? null,
+            };
             if (nextSignalScore >= WAYPOINT_MIN_SIGNAL_SCORE) {
               updated[pendingIdx] = {
                 id: wp.id,
@@ -307,6 +347,7 @@ export default function Tracker({ route, navigation }) {
                 signalScore: nextSignalScore,
                 gpsAccuracyM: Number.isFinite(pt.accuracy) ? Number(pt.accuracy) : null,
                 timestampMs: Number(pt.timestamp || Date.now()),
+                ...wpRf,
               };
             } else {
               updated[pendingIdx] = {
@@ -315,6 +356,7 @@ export default function Tracker({ route, navigation }) {
                 signalScore: nextSignalScore,
                 gpsAccuracyM: Number.isFinite(pt.accuracy) ? Number(pt.accuracy) : null,
                 timestampMs: Number(pt.timestamp || Date.now()),
+                ...wpRf,
               };
               if (!waypointAlertedRef.current.has(wp.id)) {
                 setWaypointAlert(`Waypoint ${pendingIdx + 1} missed expected signal quality.`);
@@ -333,6 +375,8 @@ export default function Tracker({ route, navigation }) {
   const stopTracking = async () => {
     watchRef.current?.remove();
     watchRef.current = null;
+    const linkSnapshot = linkMonitorRef.current?.snapshot() || {};
+    linkMonitorRef.current?.stop();
     setTracking(false);
 
     const runCoords = coordsRef.current;
@@ -360,6 +404,11 @@ export default function Tracker({ route, navigation }) {
       const res = await axios.post(`${API_BASE}/api/routes`, payload);
 
       const summary = summarizeWaypoints(waypointsRef.current, waypointStatesRef.current);
+      const rfSummary = summarizeRfSamples(signalObservationsRef.current, { carrier: linkSnapshot.carrier });
+      const perWaypoint = (waypointStatesRef.current || []).map((s) => {
+        const wp = (waypointsRef.current || []).find((w) => w.id === s.id) || {};
+        return { ...s, latitude: wp.latitude ?? null, longitude: wp.longitude ?? null, beaconKind: wp.beacon?.kind || 'virtual' };
+      });
       const waypointStatus =
         summary.coverageRate == null
           ? 'needs_review'
@@ -376,8 +425,10 @@ export default function Tracker({ route, navigation }) {
             spacingFt: waypointSpacingRef.current,
             hitRadiusM: WAYPOINT_HIT_RADIUS_M,
             minSignalScore: WAYPOINT_MIN_SIGNAL_SCORE,
+            perWaypoint,
           },
           observations: signalObservationsRef.current.slice(-2500),
+          rfSummary,
         });
       }
 
@@ -396,7 +447,9 @@ export default function Tracker({ route, navigation }) {
             spacingFt: waypointSpacingRef.current,
             hitRadiusM: WAYPOINT_HIT_RADIUS_M,
             minSignalScore: WAYPOINT_MIN_SIGNAL_SCORE,
+            perWaypoint,
           },
+          rfSummary,
         },
       });
     } catch (err) {
@@ -498,6 +551,21 @@ export default function Tracker({ route, navigation }) {
             {waypointSummary.coverageRate == null ? '' : ` (${Math.round(waypointSummary.coverageRate * 100)}%)`}
           </Text>
         </View>
+        {rfHud ? (
+          <View style={styles.progressChip}>
+            <Text style={styles.progressText}>
+              {formatRfLink(rfHud)}
+            </Text>
+          </View>
+        ) : null}
+        {rfHud?.beaconId ? (
+          <View style={styles.progressChip}>
+            <Text style={styles.progressText}>
+              Beacon {rfHud.beaconId} • {Math.round(rfHud.beaconDistanceM)} m • {Math.round(rfHud.beaconRssiDbm)} dBm
+              {rfHud.beaconRssiSource === 'modeled' ? ' (est.)' : ''}
+            </Text>
+          </View>
+        ) : null}
         <View style={styles.progressChip}>
           <Text style={styles.progressText}>
             Drift: {Math.round(maxDeviationM)}m max {driftFailed ? '• FAILED' : ''}

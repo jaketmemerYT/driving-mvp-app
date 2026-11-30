@@ -1,7 +1,7 @@
 // RunDetail.js
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState, useCallback, useContext } from 'react';
 import { View, ActivityIndicator, StyleSheet, Text, Button, Alert, Linking } from 'react-native';
-import { Marker, Polyline } from 'react-native-maps';
+import { Marker, Polyline, Circle } from 'react-native-maps';
 import axios from 'axios';
 import MapBase from './MapBase';
 import { API_BASE } from './config';
@@ -9,6 +9,7 @@ import { useRouteColors } from './useRouteColors';
 import { buildDeviationSegments } from './geoUtils';
 import { UserContext } from './UserContext';
 import { computeOwnerRunInsights } from './runInsights';
+import { summarizeRfSamples } from './rfTelemetry';
 
 function statusRank(status) {
   if (status === 'pass') return 3;
@@ -219,6 +220,16 @@ export default function RunDetail({ route, navigation }) {
     });
   }, [allFitCoords]);
 
+  // Prefer the uploaded rollup; fall back to deriving it from RF blocks stored on the route points.
+  const rfSummary = useMemo(() => {
+    if (signalAnalysis?.rfSummary?.sampleCount) return signalAnalysis.rfSummary;
+    const pts = Array.isArray(run?.coords) ? run.coords : [];
+    const samples = pts
+      .filter((p) => p && p.rf)
+      .map((p, index) => ({ index, latitude: p.latitude, longitude: p.longitude, ...p.rf }));
+    return samples.length ? summarizeRfSamples(samples) : null;
+  }, [run?.coords, signalAnalysis?.rfSummary]);
+
   const initialRegion = startCoords
     ? { latitude: startCoords.latitude, longitude: startCoords.longitude, latitudeDelta: 0.01, longitudeDelta: 0.01 }
     : run?.coords?.[0]
@@ -426,6 +437,66 @@ export default function RunDetail({ route, navigation }) {
           </Text>
         </View>
       ) : null}
+      {rfSummary ? (
+        <View style={styles.certPanel}>
+          <Text style={styles.certTitle}>
+            RF Telemetry{rfSummary.health ? ` • Health ${rfSummary.health.score} (${rfSummary.health.label})` : ''}
+          </Text>
+          {rfSummary.link ? (
+            <Text style={styles.certMeta}>
+              Link: {Math.round((rfSummary.link.availability || 0) * 100)}% available
+              {rfSummary.link.latencyMeanMs != null ? ` • ${rfSummary.link.latencyMeanMs} ms avg` : ''}
+              {rfSummary.link.latencyP95Ms != null ? ` • ${rfSummary.link.latencyP95Ms} ms p95` : ''}
+              {rfSummary.carrier ? ` • ${rfSummary.carrier}` : ''}
+            </Text>
+          ) : (
+            <Text style={styles.certMeta}>Link: not sampled for this run</Text>
+          )}
+          {rfSummary.link?.technologyMix ? (
+            <Text style={styles.certMeta}>
+              Technology:{' '}
+              {Object.keys(rfSummary.link.technologyMix)
+                .map((k) => `${k.toUpperCase()} ${Math.round((rfSummary.link.technologyMix[k] / rfSummary.link.sampleCount) * 100)}%`)
+                .join(' • ')}
+              {rfSummary.link.handoffs ? ` • ${rfSummary.link.handoffs} handoffs` : ''}
+            </Text>
+          ) : null}
+          {rfSummary.gps ? (
+            <Text style={styles.certMeta}>
+              GPS accuracy: {rfSummary.gps.meanAccuracyM ?? 'n/a'} m avg • {rfSummary.gps.p95AccuracyM ?? 'n/a'} m p95
+            </Text>
+          ) : null}
+          {rfSummary.beacon ? (
+            <Text style={styles.certMeta}>
+              Beacons: {rfSummary.beacon.beaconCount} • RSSI {rfSummary.beacon.minRssiDbm} to {rfSummary.beacon.maxRssiDbm} dBm
+              {rfSummary.beacon.source === 'modeled' ? ' (modeled)' : rfSummary.beacon.source === 'measured' ? ' (measured)' : ' (mixed)'}
+              {` • min margin ${rfSummary.beacon.minMarginDb} dB`}
+            </Text>
+          ) : null}
+          {isOwner && rfSummary.beacon?.perBeacon?.some((b) => b.kind !== 'virtual') ? (
+            <Text style={styles.certMeta}>
+              Physical beacon sites viable:{' '}
+              {rfSummary.beacon.perBeacon.filter((b) => b.kind !== 'virtual' && b.placementOk).length}/
+              {rfSummary.beacon.perBeacon.filter((b) => b.kind !== 'virtual').length}
+            </Text>
+          ) : null}
+          {isOwner && rfSummary.link?.deadZones?.length ? (
+            <Text style={styles.certMeta}>
+              Link dead zones: {rfSummary.link.deadZones.length} (marked on the map)
+            </Text>
+          ) : null}
+          {isOwner && Array.isArray(signalAnalysis?.waypointSummary?.perWaypoint)
+            ? signalAnalysis.waypointSummary.perWaypoint.slice(0, 8).map((w, idx) => (
+                <Text key={w.id || idx} style={styles.certMeta}>
+                  {w.state === 'reached' ? '✓' : w.state === 'missed' ? '✗' : '•'} {w.id}
+                  {w.beaconRssiDbm != null ? ` • ${Math.round(w.beaconRssiDbm)} dBm` : ''}
+                  {w.linkLatencyMs != null ? ` • ${Math.round(w.linkLatencyMs)} ms` : ''}
+                  {w.cellularGeneration || w.networkType ? ` • ${String(w.cellularGeneration || w.networkType).toUpperCase()}` : ''}
+                </Text>
+              ))
+            : null}
+        </View>
+      ) : null}
       <View style={styles.certPanel}>
         <Text style={styles.certTitle}>Trail Drift</Text>
         <Text style={styles.certMeta}>
@@ -488,6 +559,18 @@ export default function RunDetail({ route, navigation }) {
             <Polyline key={`seg-${idx}-${seg.color}`} coordinates={seg.coordinates} strokeWidth={4} strokeColor={seg.color} />
           ))
         )}
+        {isOwner &&
+          (rfSummary?.link?.deadZones || [])
+            .filter((z) => z.latitude != null && z.longitude != null)
+            .map((z, idx) => (
+              <Circle
+                key={`deadzone-${idx}`}
+                center={{ latitude: z.latitude, longitude: z.longitude }}
+                radius={25}
+                strokeColor="rgba(185,28,28,0.9)"
+                fillColor="rgba(185,28,28,0.25)"
+              />
+            ))}
       </MapBase>
     </View>
   );

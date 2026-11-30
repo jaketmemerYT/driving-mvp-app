@@ -145,7 +145,8 @@ export default function TrailDetail({ route, navigation }) {
               key={`trail-wp-${idx}`}
               coordinate={{ latitude: wp.latitude, longitude: wp.longitude }}
               title={wp.label || `Waypoint ${idx + 1}`}
-              pinColor="#a855f7"
+              description={wp.beacon?.kind && wp.beacon.kind !== 'virtual' ? 'Planned physical beacon site' : 'Virtual beacon'}
+              pinColor={wp.beacon?.kind && wp.beacon.kind !== 'virtual' ? '#f97316' : '#a855f7'}
             />
           ))}
 

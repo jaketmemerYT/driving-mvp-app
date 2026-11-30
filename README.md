@@ -130,6 +130,9 @@ See [ARCHITECTURE.md](./ARCHITECTURE.md) for Mermaid diagrams of the device, Exp
 
 ### Tracker
 - Live recorder:
+  - **RF telemetry**: each GPS fix carries a compact `rf` block (network type/generation, API probe latency, GPS accuracy, nearest beacon distance and RSSI). The HUD shows link and beacon chips; RSSI is marked "(est.)" because it is modeled from geometry unless a receiver supplies measured values. Uses `expo-network` and `expo-cellular`, so rebuild/restart after installing.
+  - On stop, an `rfSummary` (`trailsignal.rf-summary.v1`) and per-waypoint RF stats are posted with the signal analysis; **RunDetail** shows an RF Telemetry panel (owner-only: placement viability, dead-zone map overlays).
+  - Trail creation has a *plan physical beacons* toggle: waypoint pins are orange (planned-physical site) or purple (virtual).
   - Centers camera on you, shows official polyline (official color),
   - Draws your live route with deviation-aware colors.
   - Optional **haptics** on crossing thresholds.
