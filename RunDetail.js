@@ -1,6 +1,6 @@
 // RunDetail.js
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState, useCallback, useContext } from 'react';
-import { View, ActivityIndicator, StyleSheet, Text } from 'react-native';
+import { View, ActivityIndicator, StyleSheet, Text, Button, Alert, Linking } from 'react-native';
 import { Marker, Polyline } from 'react-native-maps';
 import axios from 'axios';
 import MapBase from './MapBase';
@@ -11,7 +11,7 @@ import { UserContext } from './UserContext';
 import { computeOwnerRunInsights } from './runInsights';
 
 export default function RunDetail({ route, navigation }) {
-  const { user } = useContext(UserContext);
+  const { user, authToken } = useContext(UserContext);
   const { liveColor, warn1Color, warn2Color, warningThreshold1, warningThreshold2, officialColor } = useRouteColors();
   const { run, trailName, ownerName: initialOwnerName, certification: initialCertification, signalAnalysis: initialSignalAnalysis } = route.params || {};
 
@@ -19,6 +19,8 @@ export default function RunDetail({ route, navigation }) {
   const [ownerName, setOwnerName] = useState(initialOwnerName || null);
   const [certification, setCertification] = useState(initialCertification || null);
   const [signalAnalysis, setSignalAnalysis] = useState(initialSignalAnalysis || null);
+  const [analysisJob, setAnalysisJob] = useState(null);
+  const [analysisSubmitting, setAnalysisSubmitting] = useState(false);
   const [loading, setLoading] = useState(true);
   const [ownerInsight, setOwnerInsight] = useState(null);
   const mapRef = useRef(null);
@@ -84,7 +86,7 @@ export default function RunDetail({ route, navigation }) {
     return () => {
       active = false;
     };
-  }, [initialCertification, run?.id]);
+  }, [analysisJob?.status, initialCertification, run?.id]);
 
   useEffect(() => {
     let active = true;
@@ -104,6 +106,43 @@ export default function RunDetail({ route, navigation }) {
       active = false;
     };
   }, [initialSignalAnalysis, run?.id]);
+
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      if (!run?.id || !authToken || user?.id !== run?.userId) return;
+      try {
+        const res = await axios.get(`${API_BASE}/api/routes/${run.id}/signal-certification-job`, {
+          headers: { Authorization: `Bearer ${authToken}` },
+        });
+        if (active) setAnalysisJob(res.data || null);
+      } catch (e) {
+        if (e?.response?.status !== 404) {
+          console.warn('RunDetail analysis job fetch error:', e?.message || e);
+        }
+        if (active) setAnalysisJob(null);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [authToken, run?.id, run?.userId, user?.id]);
+
+  useEffect(() => {
+    if (!run?.id || !authToken || user?.id !== run?.userId) return undefined;
+    if (!analysisJob || !['queued', 'running'].includes(analysisJob.status)) return undefined;
+    const timer = setInterval(async () => {
+      try {
+        const res = await axios.get(`${API_BASE}/api/routes/${run.id}/signal-certification-job`, {
+          headers: { Authorization: `Bearer ${authToken}` },
+        });
+        setAnalysisJob(res.data || null);
+      } catch (e) {
+        console.warn('RunDetail analysis job poll error:', e?.message || e);
+      }
+    }, 5000);
+    return () => clearInterval(timer);
+  }, [analysisJob, authToken, run?.id, run?.userId, user?.id]);
 
   useEffect(() => {
     let active = true;
@@ -186,6 +225,49 @@ export default function RunDetail({ route, navigation }) {
         )
       : null;
 
+  const openReportUrl = useMemo(() => {
+    const candidate =
+      analysisJob?.reportUrl ||
+      certification?.metadata?.reportUrl ||
+      certification?.reportPath ||
+      null;
+    if (!candidate) return null;
+    if (String(candidate).startsWith('http://') || String(candidate).startsWith('https://')) {
+      return candidate;
+    }
+    if (String(candidate).startsWith('/')) {
+      return `${API_BASE}${candidate}`;
+    }
+    return `${API_BASE}/${candidate}`;
+  }, [analysisJob?.reportUrl, certification?.metadata?.reportUrl, certification?.reportPath]);
+
+  const triggerAnalysis = useCallback(async () => {
+    if (!authToken || !run?.id) return;
+    setAnalysisSubmitting(true);
+    try {
+      const res = await axios.post(
+        `${API_BASE}/api/routes/${run.id}/signal-certification-jobs`,
+        {},
+        { headers: { Authorization: `Bearer ${authToken}` } }
+      );
+      setAnalysisJob(res.data || null);
+      Alert.alert('Signal analysis queued', 'TrailSignal analysis has been queued. Status will refresh automatically.');
+    } catch (e) {
+      Alert.alert('Analysis request failed', e?.response?.data?.error || e?.message || 'Unknown error');
+    } finally {
+      setAnalysisSubmitting(false);
+    }
+  }, [authToken, run?.id]);
+
+  const openReport = useCallback(async () => {
+    if (!openReportUrl) return;
+    try {
+      await Linking.openURL(openReportUrl);
+    } catch (e) {
+      Alert.alert('Unable to open report', e?.message || 'Could not open report URL');
+    }
+  }, [openReportUrl]);
+
   return (
     <View style={styles.container}>
       <View style={styles.certPanel}>
@@ -212,6 +294,24 @@ export default function RunDetail({ route, navigation }) {
           </Text>
         </View>
       ) : null}
+      <View style={styles.certPanel}>
+        <Text style={styles.certTitle}>TrailSignal Analysis</Text>
+        <Text style={styles.certMeta}>
+          Job status: {analysisJob?.status || 'not requested'}
+          {analysisJob?.errorMessage ? ` • ${analysisJob.errorMessage}` : ''}
+        </Text>
+        {isOwner ? (
+          <View style={styles.actionsRow}>
+            <Button
+              title={analysisSubmitting ? 'Queuing...' : 'Analyze This Run'}
+              onPress={triggerAnalysis}
+              disabled={analysisSubmitting || analysisJob?.status === 'running' || analysisJob?.status === 'queued'}
+            />
+            <View style={styles.actionSpacer} />
+            <Button title="Open Report" onPress={openReport} disabled={!openReportUrl} />
+          </View>
+        ) : null}
+      </View>
       {signalAnalysis?.waypointSummary ? (
         <View style={styles.certPanel}>
           <Text style={styles.certTitle}>Waypoint Signal Coverage</Text>
@@ -309,4 +409,6 @@ const styles = StyleSheet.create({
   },
   certTitle: { fontWeight: '700', color: '#123', marginBottom: 2 },
   certMeta: { color: '#345', fontSize: 12 },
+  actionsRow: { flexDirection: 'row', marginTop: 8, alignItems: 'center' },
+  actionSpacer: { width: 8 },
 });

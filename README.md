@@ -114,6 +114,7 @@ See [ARCHITECTURE.md](./ARCHITECTURE.md) for Mermaid diagrams of the device, Exp
   - Shows top-level run metadata (driver, duration, distance, speeds, timestamp).
   - Keeps creator-focused deeper insights visible to the run owner profile.
   - Adds personal performance intelligence for owners: personal-best detection, delta-to-best, and delta-vs-previous run.
+  - Includes TrailSignal analysis controls: queue analysis for a run and open the hosted HTML report when available.
   - Displays route certification status, detector, and headline metrics.
   - Displays waypoint signal coverage and separate trail-drift outcome.
 - **AddRun**:  
