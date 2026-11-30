@@ -130,6 +130,7 @@ See [ARCHITECTURE.md](./ARCHITECTURE.md) for Mermaid diagrams of the device, Exp
 
 ### Tracker
 - Live recorder:
+  - **Checkpoints**: RunDetail shows a chip strip of the run's checkpoints (default 10) colored by worst signal on each leg. Tap a chip or map pin to fly there and see split time, leg speed, RSSI/latency/beacon margin, and whether the data is `simulated` or `measured`. Owners can flag a checkpoint for RF retest.
   - **RF telemetry**: each GPS fix carries a compact `rf` block (network type/generation, API probe latency, GPS accuracy, nearest beacon distance and RSSI). The HUD shows link and beacon chips; RSSI is marked "(est.)" because it is modeled from geometry unless a receiver supplies measured values. Uses `expo-network` and `expo-cellular`, so rebuild/restart after installing.
   - On stop, an `rfSummary` (`trailsignal.rf-summary.v1`) and per-waypoint RF stats are posted with the signal analysis; **RunDetail** shows an RF Telemetry panel (owner-only: placement viability, dead-zone map overlays).
   - Trail creation has a *plan physical beacons* toggle: waypoint pins are orange (planned-physical site) or purple (virtual).

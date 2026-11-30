@@ -1,6 +1,6 @@
 // RunDetail.js
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState, useCallback, useContext } from 'react';
-import { View, ActivityIndicator, StyleSheet, Text, Button, Alert, Linking } from 'react-native';
+import { View, ActivityIndicator, StyleSheet, Text, Button, Alert, Linking, ScrollView, TouchableOpacity } from 'react-native';
 import { Marker, Polyline, Circle } from 'react-native-maps';
 import axios from 'axios';
 import MapBase from './MapBase';
@@ -10,6 +10,12 @@ import { buildDeviationSegments } from './geoUtils';
 import { UserContext } from './UserContext';
 import { computeOwnerRunInsights } from './runInsights';
 import { summarizeRfSamples } from './rfTelemetry';
+
+const FLAG_NOTE = '⚑ Retest RF here';
+const CP_COLORS = { strong: '#15803d', ok: '#2563eb', weak: '#d97706', dead: '#b91c1c' };
+const cpColor = (cp) => CP_COLORS[cp?.rf?.quality] || '#64748b';
+const fmtDbm = (v) => (v == null ? 'n/a' : `${Math.round(v)} dBm`);
+const fmtSplit = (s) => (s == null ? 'n/a' : `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}`);
 
 function statusRank(status) {
   if (status === 'pass') return 3;
@@ -43,6 +49,8 @@ export default function RunDetail({ route, navigation }) {
   const [loading, setLoading] = useState(true);
   const [ownerInsight, setOwnerInsight] = useState(null);
   const mapRef = useRef(null);
+  const [checkpoints, setCheckpoints] = useState([]);
+  const [selectedCpId, setSelectedCpId] = useState(null);
 
   useLayoutEffect(() => {
     navigation.setOptions({ title: trailName || 'Run Detail' });
@@ -106,6 +114,50 @@ export default function RunDetail({ route, navigation }) {
       active = false;
     };
   }, [analysisJob?.status, initialCertification, run?.id]);
+
+  const flagCheckpoint = useCallback(async (cp) => {
+    if (!authToken || !run?.id) return;
+    const flagged = !cp.note?.startsWith(FLAG_NOTE);
+    try {
+      const res = await axios.patch(
+        `${API_BASE}/api/routes/${run.id}/checkpoints/${cp.id}`,
+        { note: flagged ? FLAG_NOTE : null },
+        { headers: { Authorization: `Bearer ${authToken}` } }
+      );
+      setCheckpoints((prev) => prev.map((c) => (c.id === cp.id ? { ...c, note: res.data?.note ?? null } : c)));
+    } catch (e) {
+      Alert.alert('Could not update checkpoint', e?.response?.data?.error || e?.message || 'Unknown error');
+    }
+  }, [authToken, run?.id]);
+
+  const focusCheckpoint = useCallback((cp) => {
+    setSelectedCpId(cp.id);
+    mapRef.current?.animateToRegion?.(
+      { latitude: cp.latitude, longitude: cp.longitude, latitudeDelta: 0.004, longitudeDelta: 0.004 },
+      400
+    );
+  }, []);
+
+  const selectedCp = useMemo(
+    () => checkpoints.find((c) => c.id === selectedCpId) || null,
+    [checkpoints, selectedCpId]
+  );
+
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      if (!run?.id) return;
+      try {
+        const res = await axios.get(`${API_BASE}/api/routes/${run.id}/checkpoints`);
+        if (active) setCheckpoints(Array.isArray(res.data?.checkpoints) ? res.data.checkpoints : []);
+      } catch (e) {
+        if (active) setCheckpoints([]);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [run?.id]);
 
   useEffect(() => {
     let active = true;
@@ -536,6 +588,51 @@ export default function RunDetail({ route, navigation }) {
           </Text>
         </View>
       ) : null}
+      {checkpoints.length > 0 ? (
+        <View style={styles.certPanel}>
+          <Text style={styles.certTitle}>Checkpoints • {checkpoints.length} (tap to fly to)</Text>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+            {checkpoints.map((cp, i) => (
+              <TouchableOpacity
+                key={cp.id}
+                onPress={() => focusCheckpoint(cp)}
+                style={[styles.cpChip, { borderColor: cpColor(cp) }, cp.id === selectedCpId && { backgroundColor: cpColor(cp) }]}
+              >
+                <Text style={[styles.cpChipText, cp.id === selectedCpId && styles.cpChipTextActive]}>
+                  {cp.note?.startsWith(FLAG_NOTE) ? '⚑ ' : ''}{cp.label === 'Finish' ? '🏁' : i + 1} · {fmtDbm(cp.rf?.minRssiDbm)}
+                </Text>
+              </TouchableOpacity>
+            ))}
+          </ScrollView>
+          {selectedCp ? (
+            <View style={styles.cpDetail}>
+              <Text style={styles.certMeta}>
+                {selectedCp.label} • {(selectedCp.distanceM / 1000).toFixed(2)} km • elapsed {fmtSplit(selectedCp.elapsedS)} • leg {fmtSplit(selectedCp.legS)}
+                {selectedCp.legAvgSpeedMps != null ? ` @ ${(selectedCp.legAvgSpeedMps * 2.23694).toFixed(1)} mph` : ''}
+              </Text>
+              <Text style={styles.certMeta}>
+                Signal on leg: worst {fmtDbm(selectedCp.rf?.minRssiDbm)}, avg {fmtDbm(selectedCp.rf?.meanRssiDbm)}
+                {selectedCp.rf?.generation ? ` (${selectedCp.rf.generation.toUpperCase()})` : ''}
+                {selectedCp.rf?.meanLatencyMs != null ? ` • ${selectedCp.rf.meanLatencyMs} ms` : ''}
+                {selectedCp.rf?.beaconMarginDb != null ? ` • beacon margin ${selectedCp.rf.beaconMarginDb} dB` : ''}
+              </Text>
+              <Text style={styles.cpSource}>
+                Data: {(selectedCp.rf?.sources || []).length ? selectedCp.rf.sources.join(' + ') : 'none'}
+                {selectedCp.rf?.sources?.includes('simulated') ? ' (simulated values are not field measurements)' : ''}
+              </Text>
+              {selectedCp.note ? <Text style={styles.certMeta}>{selectedCp.note}</Text> : null}
+              {isOwner ? (
+                <View style={styles.actionsRow}>
+                  <Button
+                    title={selectedCp.note?.startsWith(FLAG_NOTE) ? 'Clear RF retest flag' : '⚑ Flag for RF retest'}
+                    onPress={() => flagCheckpoint(selectedCp)}
+                  />
+                </View>
+              ) : null}
+            </View>
+          ) : null}
+        </View>
+      ) : null}
       <MapBase ref={mapRef} style={styles.map} initialRegion={initialRegion} onLayout={onMapLayout}>
         {startCoords && <Marker coordinate={{ latitude: startCoords.latitude, longitude: startCoords.longitude }} title="Start" />}
         {endCoords &&   <Marker coordinate={{ latitude: endCoords.latitude,   longitude: endCoords.longitude }} title="End"   pinColor="green" />}
@@ -559,6 +656,16 @@ export default function RunDetail({ route, navigation }) {
             <Polyline key={`seg-${idx}-${seg.color}`} coordinates={seg.coordinates} strokeWidth={4} strokeColor={seg.color} />
           ))
         )}
+        {checkpoints.map((cp, i) => (
+          <Marker
+            key={`cp-${cp.id}`}
+            coordinate={{ latitude: cp.latitude, longitude: cp.longitude }}
+            title={`${cp.label}${cp.note?.startsWith(FLAG_NOTE) ? ' ⚑' : ''}`}
+            description={`Worst ${fmtDbm(cp.rf?.minRssiDbm)} • leg ${fmtSplit(cp.legS)}`}
+            pinColor={cp.rf?.quality === 'dead' ? 'red' : cp.rf?.quality === 'weak' ? 'orange' : cp.rf?.quality === 'strong' ? 'green' : 'blue'}
+            onPress={() => setSelectedCpId(cp.id)}
+          />
+        ))}
         {isOwner &&
           (rfSummary?.link?.deadZones || [])
             .filter((z) => z.latitude != null && z.longitude != null)
@@ -603,4 +710,9 @@ const styles = StyleSheet.create({
   timelineLine: { width: 2, flex: 1, backgroundColor: '#cbd5e1', marginTop: 2, marginBottom: -2 },
   timelineLabel: { color: '#0f172a', fontWeight: '700', fontSize: 12 },
   timelineDetail: { color: '#475569', fontSize: 12, marginTop: 1 },
+  cpChip: { borderWidth: 2, borderRadius: 14, paddingHorizontal: 10, paddingVertical: 4, marginRight: 6, marginTop: 4, backgroundColor: '#fff' },
+  cpChipText: { fontSize: 12, fontWeight: '700', color: '#123' },
+  cpChipTextActive: { color: '#fff' },
+  cpDetail: { marginTop: 6 },
+  cpSource: { color: '#64748b', fontSize: 11, fontStyle: 'italic' },
 });
